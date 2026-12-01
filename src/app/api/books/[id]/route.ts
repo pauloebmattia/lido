@@ -42,7 +42,7 @@ export async function GET(
 
             const { data: edRow, error } = await service
                 .from('editions')
-                .select('*, work:works(*)')
+                .select('*, work:works!editions_work_id_fkey(*)')
                 .eq('id', canonicalId)
                 .single();
 
@@ -228,7 +228,7 @@ export async function PATCH(
         .from('editions')
         .update(updates)
         .eq('id', id)
-        .select('*, work:works(*)')
+        .select('*, work:works!editions_work_id_fkey(*)')
         .single();
 
     if (error || !updated) {

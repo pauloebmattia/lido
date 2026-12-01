@@ -95,7 +95,7 @@ export default function ProfilePage({ params }: { params: Promise<{ username: st
                 const { data: userBooks } = await supabase
                     .from('user_books')
                     .select(`
-                        book:editions (*, work:works (*))
+                        book:editions (*, work:works!editions_work_id_fkey (*))
                     `)
                     .eq('user_id', profileData.id)
                     .eq('status', 'read')
@@ -137,7 +137,7 @@ export default function ProfilePage({ params }: { params: Promise<{ username: st
                 if (isOwnProfile || true) { // Always fetch published books (public profile)
                     const { data: pubBooks } = await supabase
                         .from('early_access_books')
-                        .select('*, book:editions(*, work:works(*))')
+                        .select('*, book:editions(*, work:works!editions_work_id_fkey(*))')
                         .eq('author_id', profileData.id)
                         .order('created_at', { ascending: false });
 
@@ -150,7 +150,7 @@ export default function ProfilePage({ params }: { params: Promise<{ username: st
                 // Fetch Reviews
                 const { data: userReviews } = await supabase
                     .from('reviews')
-                    .select('*, book:editions(*, work:works(*))')
+                    .select('*, book:editions(*, work:works!editions_work_id_fkey(*))')
                     .eq('user_id', profileData.id)
                     .order('created_at', { ascending: false });
                 if (userReviews) {

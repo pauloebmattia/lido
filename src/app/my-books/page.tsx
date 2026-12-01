@@ -63,7 +63,7 @@ export default function MyBooksPage() {
                     added_at,
                     book:editions (
                         *,
-                        work:works (*)
+                        work:works!editions_work_id_fkey (*)
                     )
                 `)
                 .eq('user_id', authUser.id)

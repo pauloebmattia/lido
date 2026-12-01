@@ -26,7 +26,7 @@ export function AuthorDashboard() {
                 .from('early_access_books')
                 .select(`
                     *,
-                    book:editions(*, work:works(*))
+                    book:editions(*, work:works!editions_work_id_fkey(*))
                 `)
                 .eq('author_id', user.id)
                 .order('created_at', { ascending: false });

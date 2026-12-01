@@ -28,7 +28,7 @@ export async function GET(request: Request) {
             work_id,
             book:editions!book_id (
                 *,
-                work:works (*)
+                work:works!editions_work_id_fkey (*)
             )
         `)
         .eq('user_id', user.id)

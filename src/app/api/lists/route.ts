@@ -21,7 +21,7 @@ export async function GET(request: Request) {
                     note,
                     book:editions (
                         *,
-                        work:works (*)
+                        work:works!editions_work_id_fkey (*)
                     )
                 )
             `)

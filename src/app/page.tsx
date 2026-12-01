@@ -71,7 +71,7 @@ export default async function HomePage() {
   if (sortedBookIds.length > 0) {
     const { data: scoredBooks } = await supabase
       .from('editions')
-      .select('*, work:works(*)')
+      .select('*, work:works!editions_work_id_fkey(*)')
       .in('id', sortedBookIds)
       .in('confidence', ['high', 'medium']);
 
@@ -89,7 +89,7 @@ export default async function HomePage() {
     const excludeIds = trendingBooks.map(b => b.id);
     const { data: recentBooks } = await supabase
       .from('editions')
-      .select('*, work:works(*)')
+      .select('*, work:works!editions_work_id_fkey(*)')
       .in('confidence', ['high', 'medium'])
       .order('created_at', { ascending: false })
       .limit(4 - trendingBooks.length);
@@ -118,7 +118,7 @@ export default async function HomePage() {
         .select(`
                 status,
                 updated_at,
-                book:editions!book_id(*, work:works(*)),
+                book:editions!book_id(*, work:works!editions_work_id_fkey(*)),
                 user:profiles!user_id(username, display_name, avatar_url)
             `)
         .in('user_id', followingIds)
@@ -151,7 +151,7 @@ export default async function HomePage() {
   const { data: rawIndieBooks } = await supabase
     .from('early_access_books')
     .select(`
-      book:editions!inner(*, work:works(*))
+      book:editions!inner(*, work:works!editions_work_id_fkey(*))
     `)
     .eq('is_approved', true)
     .limit(4)

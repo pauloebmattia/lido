@@ -21,7 +21,7 @@ const getBookForMetadata = cache(async (id: string) => {
 
     const { data } = await service
         .from('editions')
-        .select('*, work:works(*)')
+        .select('*, work:works!editions_work_id_fkey(*)')
         .eq('id', canonicalId)
         .in('confidence', ['high', 'medium'])
         .maybeSingle();

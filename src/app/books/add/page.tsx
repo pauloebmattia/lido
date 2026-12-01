@@ -49,8 +49,9 @@ function AddBookContent() {
 
         const fetchBook = async () => {
             try {
-                const qs = sourceParam ? `?source=${encodeURIComponent(sourceParam)}` : '';
-                const response = await fetch(`/api/books/${encodeURIComponent(lookupId)}${qs}`);
+                const params = new URLSearchParams({ id: lookupId });
+                if (sourceParam) params.set('source', sourceParam);
+                const response = await fetch(`/api/books/lookup?${params.toString()}`);
                 if (!response.ok) {
                     throw new Error('Livro não encontrado');
                 }

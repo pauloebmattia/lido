@@ -65,7 +65,7 @@ export default function IndieBooksPage() {
             // 2. Fetch Indie Books (Early Access)
             const { data: eaBooks } = await supabase
                 .from('early_access_books')
-                .select('book:editions(*, work:works(*))')
+                .select('book:editions(*, work:works!editions_work_id_fkey(*))')
                 .eq('is_approved', true)
                 .order('created_at', { ascending: false });
 

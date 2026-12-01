@@ -26,7 +26,7 @@ export async function GET() {
         .select(`
             status,
             updated_at,
-            book:editions!book_id(*, work:works(*)),
+            book:editions!book_id(*, work:works!editions_work_id_fkey(*)),
             user:profiles!user_id(username, display_name, avatar_url)
         `)
         .in('user_id', followingIds)

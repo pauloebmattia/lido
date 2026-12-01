@@ -99,7 +99,7 @@ function BooksContent() {
             const [{ data: booksData }, { data: vibesDb }, { data: reviewsData }] = await Promise.all([
                 supabase
                     .from('editions')
-                    .select('*, work:works(*)')
+                    .select('*, work:works!editions_work_id_fkey(*)')
                     .in('confidence', ['high', 'medium'])
                     .order('created_at', { ascending: false })
                     .limit(300),
@@ -268,7 +268,7 @@ function BooksContent() {
 
     const handleOpenCandidate = (cand: CatalogSearchCandidate) => {
         if (cand.local_edition_id) {
-            router.push(`/books/${cand.local_edition_id}`);
+            router.push(`/books/add?edition_id=${encodeURIComponent(cand.local_edition_id)}`);
             return;
         }
         const extId = cand.external_edition_id || cand.external_work_id || cand.google_books_id;
@@ -554,11 +554,13 @@ function BooksContent() {
                                                 </p>
                                                 <div className="flex flex-wrap gap-1 mt-1.5">
                                                     <span className="text-[10px] px-2 py-0.5 rounded-full bg-stone-100 text-stone-600">
-                                                        {cand.source === 'open_library'
-                                                            ? 'Open Library'
-                                                            : cand.source === 'hardcover'
-                                                              ? 'Hardcover'
-                                                              : 'Google Books'}
+                                                        {cand.local_edition_id || cand.source === 'local'
+                                                            ? 'No Catálogo'
+                                                            : cand.source === 'open_library'
+                                                              ? 'Open Library'
+                                                              : cand.source === 'hardcover'
+                                                                ? 'Hardcover'
+                                                                : 'Google Books'}
                                                     </span>
                                                     {cand.categories.slice(0, 1).map((cat) => (
                                                         <span

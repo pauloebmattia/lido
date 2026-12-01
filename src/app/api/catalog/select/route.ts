@@ -38,7 +38,7 @@ export async function POST(request: Request) {
 
             const { data: edRow, error } = await service
                 .from('editions')
-                .select('*, work:works(*)')
+                .select('*, work:works!editions_work_id_fkey(*)')
                 .eq('id', canonicalId)
                 .single();
 

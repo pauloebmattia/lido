@@ -45,7 +45,7 @@ export async function POST(request: Request) {
                 // 1a. Checa no catálogo local (inclusive pending!)
                 const { data: localEd } = await service
                     .from('editions')
-                    .select('*, work:works(*)')
+                    .select('*, work:works!editions_work_id_fkey(*)')
                     .eq('isbn_13', isbn13)
                     .maybeSingle();
 
@@ -94,7 +94,7 @@ export async function POST(request: Request) {
         if (action === 'confirm_existing' && body.edition_id) {
             const { data: existingEd } = await service
                 .from('editions')
-                .select('*, work:works(*)')
+                .select('*, work:works!editions_work_id_fkey(*)')
                 .eq('id', body.edition_id)
                 .single();
 
@@ -187,7 +187,7 @@ export async function POST(request: Request) {
         // Evita criar novo `pending` se já existe exatamente um `pending` idêntico no título+autor+idioma
         const { data: exactPending } = await service
             .from('editions')
-            .select('*, work:works(*)')
+            .select('*, work:works!editions_work_id_fkey(*)')
             .eq('normalized_title', normTitle)
             .eq('normalized_primary_author', normAuthor)
             .eq('confidence', 'pending')
@@ -209,7 +209,7 @@ export async function POST(request: Request) {
                     updated_at: new Date().toISOString(),
                 })
                 .eq('id', exactPending.id)
-                .select('*, work:works(*)')
+                .select('*, work:works!editions_work_id_fkey(*)')
                 .single();
 
             if (nextConfidence === 'medium') {
