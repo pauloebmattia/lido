@@ -3,6 +3,7 @@ import { getBookByISBN, searchGoogleBooksCandidates, toGoogleBookCandidate } fro
 import { getOpenLibraryEditionByIsbn, searchOpenLibraryCandidates } from '@/lib/openlibrary';
 import { lookupHardcoverByIsbn, searchHardcoverCandidates } from '@/lib/hardcover';
 import { normalizeCatalogCategories } from '@/lib/catalog/categories';
+import { upgradeCoverUrl } from '@/lib/catalog/cover';
 import {
     extractBestIsbn,
     normalizeCatalogText,
@@ -68,8 +69,8 @@ function candidateFromLocalRow(row: RpcSearchRow): CatalogSearchCandidate {
         description: row.description,
         page_count: row.page_count,
         language: row.language || 'pt',
-        cover_url: row.cover_url,
-        cover_thumbnail: row.cover_thumbnail || row.cover_url,
+        cover_url: upgradeCoverUrl(row.cover_url),
+        cover_thumbnail: upgradeCoverUrl(row.cover_thumbnail || row.cover_url),
         categories: row.categories || [],
         is_indie: row.is_indie,
         readers_count: row.readers_count || 0,
@@ -102,8 +103,8 @@ function candidateFromExternal(input: CatalogCandidateInput): CatalogSearchCandi
         page_count: input.pageCount ?? null,
         page_count_is_edition_specific: input.pageCountIsEditionSpecific,
         language: input.language || 'pt',
-        cover_url: input.coverUrl ?? null,
-        cover_thumbnail: input.coverThumbnail ?? input.coverUrl ?? null,
+        cover_url: upgradeCoverUrl(input.coverUrl),
+        cover_thumbnail: upgradeCoverUrl(input.coverThumbnail ?? input.coverUrl),
         cover_resolution_score: input.coverResolutionScore,
         categories: normalizeCatalogCategories(input.categories ?? [], input.title),
         raw_payload: input.rawPayload ?? null,

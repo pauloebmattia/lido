@@ -14,6 +14,7 @@ import {
     bookMatchesCategory,
     normalizeCatalogCategories,
 } from '../src/lib/catalog/categories.ts';
+import { upgradeCoverUrl } from '../src/lib/catalog/cover.ts';
 
 test('normaliza ISBN-13 com hífens e rejeita inválidos ou sintéticos', () => {
     assert.deepEqual(normalizeIsbn('978-85-359-0277-8'), {
@@ -116,4 +117,15 @@ test('normalizeCatalogCategories traduz subgêneros hierárquicos e subjects par
 
     const xmas = normalizeCatalogCategories([], 'Um Conto de Natal');
     assert.ok(xmas.includes('Clássicos'));
+});
+
+test('upgradeCoverUrl promove capas Google Books e Open Library para alta resolução', () => {
+    assert.equal(
+        upgradeCoverUrl('http://books.google.com/books/content?id=abc&printsec=frontcover&img=1&zoom=1&edge=curl'),
+        'https://books.google.com/books/content?id=abc&printsec=frontcover&img=1&zoom=3'
+    );
+    assert.equal(
+        upgradeCoverUrl('http://covers.openlibrary.org/b/id/12345-M.jpg'),
+        'https://covers.openlibrary.org/b/id/12345-L.jpg'
+    );
 });

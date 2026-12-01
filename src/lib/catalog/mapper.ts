@@ -1,6 +1,7 @@
 import type { Book } from '@/lib/supabase/types';
 import type { EditionRecord, WorkRecord } from './types';
 import { normalizeCatalogCategories } from './categories';
+import { upgradeCoverUrl } from './cover';
 
 type EditionWithWork = Partial<EditionRecord> & {
     id: string;
@@ -43,8 +44,8 @@ export function mapEditionRowToBook(row: EditionWithWork): Book {
         description: row.description ?? work?.description ?? null,
         page_count: row.page_count ?? null,
         language: row.language ?? work?.original_language ?? 'pt',
-        cover_url: row.cover_url ?? null,
-        cover_thumbnail: row.cover_thumbnail ?? row.cover_url ?? null,
+        cover_url: upgradeCoverUrl(row.cover_url),
+        cover_thumbnail: upgradeCoverUrl(row.cover_thumbnail ?? row.cover_url),
         categories,
         avg_rating: Number(avgRatingRaw) || 0,
         ratings_count: Number(work?.ratings_count ?? row.ratings_count ?? 0) || 0,

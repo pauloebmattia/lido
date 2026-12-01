@@ -2,6 +2,7 @@
 // Google Books API Integration (Ingestion Source)
 // =============================================================================
 import { extractBestIsbn } from '@/lib/catalog/normalization';
+import { upgradeCoverUrl } from '@/lib/catalog/cover';
 import type { CatalogCandidateInput } from '@/lib/catalog/types';
 
 const GOOGLE_BOOKS_API = 'https://www.googleapis.com/books/v1/volumes';
@@ -65,11 +66,7 @@ export interface CleanBookData {
 }
 
 function cleanGoogleCoverUrl(url: string | undefined | null): string | null {
-    if (!url) return null;
-    return url
-        .replace(/^http:/, 'https:')
-        .replace('&edge=curl', '')
-        .replace(/&zoom=\d/, '');
+    return upgradeCoverUrl(url);
 }
 
 function pickBestGoogleCover(imageLinks?: GoogleBookResult['volumeInfo']['imageLinks']): {

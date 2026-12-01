@@ -7,6 +7,7 @@ import {
     trigramSimilarity,
 } from './normalization';
 import { normalizeCatalogCategories } from './categories';
+import { upgradeCoverUrl } from './cover';
 import type {
     CatalogCandidateInput,
     CatalogConfidence,
@@ -187,18 +188,24 @@ function buildEditionMergeUpdate(
     let nextCoverScore = existing.cover_resolution_score || 0;
     const incomingScore = candidate.coverResolutionScore ?? (candidate.coverUrl ? 400 : 0);
 
+    const normalizedCoverUrl = upgradeCoverUrl(candidate.coverUrl);
+    const normalizedCoverThumb = upgradeCoverUrl(candidate.coverThumbnail || candidate.coverUrl);
+
     if (
-        candidate.coverUrl &&
+        normalizedCoverUrl &&
         (!nextCoverUrl || incomingScore > nextCoverScore)
     ) {
-        nextCoverUrl = candidate.coverUrl;
-        nextCoverThumb = candidate.coverThumbnail || candidate.coverUrl;
+        nextCoverUrl = normalizedCoverUrl;
+        nextCoverThumb = normalizedCoverThumb;
         nextCoverScore = incomingScore;
         provenance.cover_url = {
             source: candidate.source,
             resolution_score: incomingScore,
             updated_at: now,
         };
+    } else if (nextCoverUrl) {
+        nextCoverUrl = upgradeCoverUrl(nextCoverUrl);
+        nextCoverThumb = upgradeCoverUrl(nextCoverThumb);
     }
 
     // 3. Páginas com preferência por edição específica + ISBN confirmado
@@ -581,8 +588,8 @@ export async function upsertCatalogCandidate(
             page_count: candidate.pageCount && candidate.pageCount > 0 ? candidate.pageCount : null,
             language: lang,
             format: candidate.format || null,
-            cover_url: candidate.coverUrl || candidate.coverThumbnail || null,
-            cover_thumbnail: candidate.coverThumbnail || candidate.coverUrl || null,
+            cover_url: upgradeCoverUrl(candidate.coverUrl || candidate.coverThumbnail),
+            cover_thumbnail: upgradeCoverUrl(candidate.coverThumbnail || candidate.coverUrl),
             cover_resolution_score: coverScore,
             categories: normalizeCatalogCategories(candidate.categories || [], candidate.title),
             description: candidate.description || null,

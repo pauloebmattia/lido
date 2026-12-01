@@ -77,7 +77,7 @@ export async function searchHardcoverCandidates(
                 language: 'pt',
                 coverUrl,
                 coverThumbnail: coverUrl,
-                coverResolutionScore: coverUrl ? 750 : 0,
+                coverResolutionScore: coverUrl ? 850 : 0,
                 categories: normalizeCatalogCategories(rawTags, String(doc.title)),
                 description: doc.description ? String(doc.description) : null,
             });
