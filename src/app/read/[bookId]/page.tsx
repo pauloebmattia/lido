@@ -107,7 +107,7 @@ export default function ReaderPage() {
                     file_path,
                     is_approved,
                     author_id,
-                    book:book_id (
+                    book:editions (
                         title
                     )
                 `)

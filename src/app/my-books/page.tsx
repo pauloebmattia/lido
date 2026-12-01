@@ -7,6 +7,7 @@ import { NavBar } from '@/components/NavBar';
 import { BookCard } from '@/components/BookCard';
 import { Button } from '@/components/ui/Button';
 import { createClient } from '@/lib/supabase/client';
+import { mapEditionRowToBook } from '@/lib/catalog/mapper';
 import type { Book, Profile } from '@/lib/supabase/types';
 
 interface UserBookWithBook {
@@ -60,28 +61,9 @@ export default function MyBooksPage() {
                     id,
                     status,
                     added_at,
-                    book:books (
-                        id,
-                        title,
-                        subtitle,
-                        authors,
-                        cover_url,
-                        cover_thumbnail,
-                        page_count,
-                        avg_rating,
-                        categories,
-                        isbn,
-                        google_books_id,
-                        publisher,
-                        published_date,
-                        description,
-                        language,
-                        ratings_count,
-                        reviews_count,
-                        added_by,
-                        is_verified,
-                        created_at,
-                        updated_at
+                    book:editions (
+                        *,
+                        work:works (*)
                     )
                 `)
                 .eq('user_id', authUser.id)
@@ -95,7 +77,7 @@ export default function MyBooksPage() {
                         id: item.id,
                         status: item.status,
                         added_at: item.added_at,
-                        book: item.book as Book,
+                        book: mapEditionRowToBook(item.book),
                     })) as UserBookWithBook[];
                 setUserBooks(validBooks);
             }

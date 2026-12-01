@@ -12,7 +12,7 @@ import { FloatingActionMenu } from '@/components/FloatingActionMenu';
 import { BadgeAchievementModal } from '@/components/BadgeAchievementModal';
 import { createClient } from '@/lib/supabase/client';
 import type { Profile } from '@/lib/supabase/types';
-import type { CleanBookData } from '@/lib/google-books';
+import type { CatalogSearchCandidate } from '@/lib/catalog/types';
 
 interface NavBarProps {
     user?: Profile | null;
@@ -70,11 +70,20 @@ export function NavBar({ user }: NavBarProps) {
         router.push('/');
     };
 
-    const handleSelectBook = (book: CleanBookData) => {
+    const handleSelectBook = (book: CatalogSearchCandidate) => {
         setAddBookModalOpen(false);
-        // Navigate to book detail or add flow
-        if (book.google_books_id) {
-            router.push(`/books/add?google_id=${book.google_books_id}`);
+        if (book.local_edition_id) {
+            router.push(`/books/add?edition_id=${encodeURIComponent(book.local_edition_id)}`);
+            return;
+        }
+        const extId = book.external_edition_id || book.external_work_id || book.google_books_id;
+        if (extId) {
+            const params = new URLSearchParams({
+                source: book.source === 'local' ? 'google_books' : book.source,
+                external_id: extId,
+            });
+            if (book.isbn_13) params.set('isbn', book.isbn_13);
+            router.push(`/books/add?${params.toString()}`);
         }
     };
 

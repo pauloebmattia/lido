@@ -8,6 +8,7 @@ import { BookCard } from '@/components/BookCard';
 import { Button } from '@/components/ui/Button';
 import { Badge } from '@/components/ui/Badge';
 import { createClient } from '@/lib/supabase/client';
+import { mapEditionRowToBook } from '@/lib/catalog/mapper';
 import type { Book, Profile } from '@/lib/supabase/types';
 
 const TABS = [
@@ -94,7 +95,7 @@ export default function ProfilePage({ params }: { params: Promise<{ username: st
                 const { data: userBooks } = await supabase
                     .from('user_books')
                     .select(`
-                        book:books (*)
+                        book:editions (*, work:works (*))
                     `)
                     .eq('user_id', profileData.id)
                     .eq('status', 'read')
@@ -104,14 +105,14 @@ export default function ProfilePage({ params }: { params: Promise<{ username: st
                 if (userBooks) {
                     const books = userBooks
                         .filter((ub: any) => ub.book)
-                        .map((ub: any) => ub.book as Book);
+                        .map((ub: any) => mapEditionRowToBook(ub.book));
                     setRecentBooks(books);
                 }
 
                 // Fetch Total Pages Read
                 const { data: allReadBooks } = await supabase
                     .from('user_books')
-                    .select('book:books(page_count)')
+                    .select('book:editions(page_count)')
                     .eq('user_id', profileData.id)
                     .eq('status', 'read');
 
@@ -136,23 +137,30 @@ export default function ProfilePage({ params }: { params: Promise<{ username: st
                 if (isOwnProfile || true) { // Always fetch published books (public profile)
                     const { data: pubBooks } = await supabase
                         .from('early_access_books')
-                        .select('*, book:books(*)')
+                        .select('*, book:editions(*, work:works(*))')
                         .eq('author_id', profileData.id)
                         .order('created_at', { ascending: false });
 
                     if (pubBooks) {
-                        const books = pubBooks.map((p: any) => p.book).filter(Boolean);
-                        setPublishedBooks(books);
+                        const books = pubBooks.map((p: any) => (p.book ? mapEditionRowToBook(p.book) : null)).filter(Boolean);
+                        setPublishedBooks(books as Book[]);
                     }
                 }
 
                 // Fetch Reviews
                 const { data: userReviews } = await supabase
                     .from('reviews')
-                    .select('*, book:books(*)')
+                    .select('*, book:editions(*, work:works(*))')
                     .eq('user_id', profileData.id)
                     .order('created_at', { ascending: false });
-                if (userReviews) setReviews(userReviews);
+                if (userReviews) {
+                    setReviews(
+                        userReviews.map((r: any) => ({
+                            ...r,
+                            book: r.book ? mapEditionRowToBook(r.book) : undefined,
+                        }))
+                    );
+                }
 
                 // Fetch Lists
                 const { data: userLists } = await supabase

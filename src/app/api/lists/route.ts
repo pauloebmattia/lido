@@ -1,5 +1,6 @@
 import { createClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
+import { mapEditionRowToBook } from '@/lib/catalog/mapper';
 
 // GET - Fetch user's lists or a specific list
 export async function GET(request: Request) {
@@ -18,7 +19,10 @@ export async function GET(request: Request) {
                     id,
                     position,
                     note,
-                    book:books (*)
+                    book:editions (
+                        *,
+                        work:works (*)
+                    )
                 )
             `)
             .eq('id', listId)
@@ -26,6 +30,13 @@ export async function GET(request: Request) {
 
         if (error) {
             return NextResponse.json({ error: error.message }, { status: 500 });
+        }
+
+        if (list?.items) {
+            list.items = list.items.map((item: any) => ({
+                ...item,
+                book: item.book ? mapEditionRowToBook(item.book) : null,
+            }));
         }
 
         return NextResponse.json({ list });

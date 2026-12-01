@@ -62,7 +62,7 @@ export default function AdminPage() {
                 id,
                 file_type,
                 created_at,
-                book:book_id (
+                book:editions (
                     title,
                     authors,
                     cover_thumbnail

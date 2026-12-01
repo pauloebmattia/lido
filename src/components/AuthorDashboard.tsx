@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { Book as BookIcon, Download, Eye, Plus, AlertCircle, CheckCircle2 } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import { mapEditionRowToBook } from '@/lib/catalog/mapper';
 import type { EarlyAccessBook, Book } from '@/lib/supabase/types';
 import { formatRelativeTime } from '@/lib/utils'; // Assuming this utility exists
 
@@ -25,13 +26,18 @@ export function AuthorDashboard() {
                 .from('early_access_books')
                 .select(`
                     *,
-                    book:books(*)
+                    book:editions(*, work:works(*))
                 `)
                 .eq('author_id', user.id)
                 .order('created_at', { ascending: false });
 
             if (!error && data) {
-                setPublications(data as PublishedBook[]);
+                setPublications(
+                    data.map((item: any) => ({
+                        ...item,
+                        book: item.book ? mapEditionRowToBook(item.book) : item.book,
+                    })) as PublishedBook[]
+                );
             }
             setLoading(false);
         }

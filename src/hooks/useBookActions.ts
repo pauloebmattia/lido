@@ -1,9 +1,9 @@
 'use client';
 
 import { useState, useCallback } from 'react';
-import { createClient } from '@/lib/supabase/client';
 import type { Book } from '@/lib/supabase/types';
 import type { CleanBookData } from '@/lib/google-books';
+import type { CatalogSearchCandidate } from '@/lib/catalog/types';
 
 export type ReadingStatus = 'want-to-read' | 'reading' | 'read' | 'dnf';
 
@@ -15,249 +15,204 @@ export function useBookActions({ userId }: UseBookActionsOptions = {}) {
     const [isLoading, setIsLoading] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
-    const supabase = createClient();
-
     /**
-     * Add a book from Google Books to our database
+     * Resolve uma edição existente ou ingere candidato externo sob demanda
+     * via pipeline canônica (/api/catalog/select).
      */
-    const addBookToDatabase = useCallback(async (bookData: CleanBookData): Promise<Book | null> => {
-        setIsLoading(true);
-        setError(null);
+    const addBookToDatabase = useCallback(
+        async (bookData: CleanBookData | CatalogSearchCandidate | Book): Promise<Book | null> => {
+            setIsLoading(true);
+            setError(null);
 
-        try {
-            // Check if book already exists by ISBN or Google Books ID
-            let existingBook = null;
+            try {
+                const candidate = bookData as Partial<CatalogSearchCandidate> &
+                    Partial<CleanBookData> &
+                    Partial<Book>;
 
-            if (bookData.isbn) {
-                const { data } = await supabase
-                    .from('books')
-                    .select('*')
-                    .eq('isbn', bookData.isbn)
-                    .maybeSingle();
-                existingBook = data;
-            }
+                const payload = {
+                    local_edition_id:
+                        candidate.local_edition_id ||
+                        (candidate.id && !candidate.source ? candidate.id : null),
+                    source:
+                        candidate.source && candidate.source !== 'local'
+                            ? candidate.source
+                            : typeof candidate.google_books_id === 'string' &&
+                                candidate.google_books_id.startsWith('/')
+                              ? 'open_library'
+                              : 'google_books',
+                    external_edition_id:
+                        candidate.external_edition_id ??
+                        (typeof candidate.google_books_id === 'string' &&
+                        !candidate.google_books_id.startsWith('/works/')
+                            ? candidate.google_books_id
+                            : null),
+                    external_work_id:
+                        candidate.external_work_id ??
+                        (typeof candidate.google_books_id === 'string' &&
+                        candidate.google_books_id.startsWith('/works/')
+                            ? candidate.google_books_id
+                            : null),
+                    isbn: candidate.isbn || null,
+                    isbn_13: candidate.isbn_13 || null,
+                    title: candidate.title,
+                    subtitle: candidate.subtitle || null,
+                    authors: candidate.authors || [],
+                    publisher: candidate.publisher || null,
+                    published_date: candidate.published_date || null,
+                    description: candidate.description || null,
+                    page_count: candidate.page_count || null,
+                    page_count_is_edition_specific: candidate.page_count_is_edition_specific,
+                    language: candidate.language || 'pt',
+                    cover_url: candidate.cover_url || null,
+                    cover_thumbnail: candidate.cover_thumbnail || null,
+                    cover_resolution_score: candidate.cover_resolution_score,
+                    categories: candidate.categories || [],
+                    raw_payload: candidate.raw_payload || null,
+                };
 
-            if (!existingBook && bookData.google_books_id) {
-                const { data } = await supabase
-                    .from('books')
-                    .select('*')
-                    .eq('google_books_id', bookData.google_books_id)
-                    .maybeSingle();
-                existingBook = data;
-            }
-
-            if (existingBook) {
-                return existingBook as Book;
-            }
-
-            // Insert new book
-            // Format published_date - Google Books sometimes returns just year (e.g., "2007")
-            let formattedDate: string | null = null;
-            if (bookData.published_date) {
-                const date = bookData.published_date;
-                if (/^\d{4}$/.test(date)) {
-                    // Year only (e.g., "2007") -> "2007-01-01"
-                    formattedDate = `${date}-01-01`;
-                } else if (/^\d{4}-\d{2}$/.test(date)) {
-                    // Year-month (e.g., "2007-05") -> "2007-05-01"
-                    formattedDate = `${date}-01`;
-                } else if (/^\d{4}-\d{2}-\d{2}$/.test(date)) {
-                    // Full date (e.g., "2007-05-15")
-                    formattedDate = date;
-                }
-                // Otherwise leave as null
-            }
-
-            const { data: newBook, error: insertError } = await supabase
-                .from('books')
-                .insert({
-                    title: bookData.title,
-                    subtitle: null,
-                    authors: bookData.authors,
-                    isbn: bookData.isbn,
-                    google_books_id: bookData.google_books_id,
-                    publisher: bookData.publisher,
-                    published_date: formattedDate,
-                    description: bookData.description,
-                    page_count: bookData.page_count,
-                    language: bookData.language,
-                    cover_url: bookData.cover_url,
-                    cover_thumbnail: bookData.cover_thumbnail,
-                    categories: bookData.categories,
-                    added_by: userId || null,
-                    is_verified: false,
-                })
-                .select()
-                .single();
-
-            if (insertError) {
-                throw insertError;
-            }
-
-            return newBook as Book;
-        } catch (err) {
-            console.error('addBookToDatabase error:', err);
-            const message = err instanceof Error ? err.message : 'Failed to add book';
-            setError(message);
-            return null;
-        } finally {
-            setIsLoading(false);
-        }
-    }, [supabase, userId]);
-
-    /**
-     * Add/update book in user's reading list
-     */
-    const updateReadingStatus = useCallback(async (
-        bookId: string,
-        status: ReadingStatus
-    ): Promise<boolean> => {
-        if (!userId) {
-            setError('You must be logged in to update reading status');
-            return false;
-        }
-
-        setIsLoading(true);
-        setError(null);
-
-        try {
-            const { error: upsertError } = await supabase
-                .from('user_books')
-                .upsert({
-                    user_id: userId,
-                    book_id: bookId,
-                    status,
-                    started_at: status === 'reading' ? new Date().toISOString() : null,
-                    finished_at: status === 'read' ? new Date().toISOString() : null,
-                }, {
-                    onConflict: 'user_id,book_id',
+                const response = await fetch('/api/catalog/select', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload),
                 });
 
-            if (upsertError) {
-                throw upsertError;
-            }
-
-            return true;
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to update status';
-            setError(message);
-            return false;
-        } finally {
-            setIsLoading(false);
-        }
-    }, [supabase, userId]);
-
-    /**
-     * Submit a review for a book
-     */
-    const submitReview = useCallback(async (
-        bookId: string,
-        review: {
-            rating: number;
-            content: string;
-            vibeIds: number[];
-            containsSpoilers: boolean;
-        }
-    ): Promise<boolean> => {
-        if (!userId) {
-            setError('You must be logged in to submit a review');
-            return false;
-        }
-
-        setIsLoading(true);
-        setError(null);
-
-        try {
-            // Insert review
-            const { data: newReview, error: reviewError } = await supabase
-                .from('reviews')
-                .insert({
-                    user_id: userId,
-                    book_id: bookId,
-                    rating: review.rating,
-                    content: review.content || null,
-                    contains_spoilers: review.containsSpoilers,
-                })
-                .select()
-                .single();
-
-            if (reviewError) {
-                throw reviewError;
-            }
-
-            // Insert review vibes
-            if (review.vibeIds.length > 0) {
-                const vibeInserts = review.vibeIds.map((vibeId) => ({
-                    review_id: newReview.id,
-                    vibe_id: vibeId,
-                }));
-
-                const { error: vibesError } = await supabase
-                    .from('review_vibes')
-                    .insert(vibeInserts);
-
-                if (vibesError) {
-                    console.error('Error inserting vibes:', vibesError);
+                const data = await response.json();
+                if (!response.ok || !data.book) {
+                    throw new Error(data.error || 'Falha ao salvar livro no catálogo');
                 }
+
+                return data.book as Book;
+            } catch (err) {
+                console.error('addBookToDatabase error:', err);
+                const message = err instanceof Error ? err.message : 'Failed to add book';
+                setError(message);
+                return null;
+            } finally {
+                setIsLoading(false);
+            }
+        },
+        []
+    );
+
+    const updateReadingStatus = useCallback(
+        async (bookId: string, status: ReadingStatus): Promise<boolean> => {
+            if (!userId) {
+                setError('Você precisa estar logado para atualizar o status');
+                return false;
             }
 
-            return true;
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to submit review';
-            setError(message);
-            return false;
-        } finally {
-            setIsLoading(false);
-        }
-    }, [supabase, userId]);
+            setIsLoading(true);
+            setError(null);
 
-    /**
-     * Toggle bookmark for a book
-     */
-    const toggleBookmark = useCallback(async (bookId: string): Promise<boolean> => {
-        if (!userId) {
-            setError('You must be logged in to bookmark');
-            return false;
-        }
+            try {
+                const res = await fetch('/api/user-books', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ book_id: bookId, status }),
+                });
 
-        setIsLoading(true);
-        setError(null);
+                if (!res.ok) {
+                    const data = await res.json();
+                    throw new Error(data.error || 'Failed to update status');
+                }
 
-        try {
-            // Check if already bookmarked
-            const { data: existing } = await supabase
-                .from('user_books')
-                .select('id, status')
-                .eq('user_id', userId)
-                .eq('book_id', bookId)
-                .single();
+                return true;
+            } catch (err) {
+                const message = err instanceof Error ? err.message : 'Failed to update status';
+                setError(message);
+                return false;
+            } finally {
+                setIsLoading(false);
+            }
+        },
+        [userId]
+    );
 
-            if (existing) {
-                // Remove from list
-                await supabase
-                    .from('user_books')
-                    .delete()
-                    .eq('id', existing.id);
-            } else {
-                // Add to want-to-read
-                await supabase
-                    .from('user_books')
-                    .insert({
-                        user_id: userId,
+    const submitReview = useCallback(
+        async (
+            bookId: string,
+            review: {
+                rating: number;
+                content: string;
+                vibeIds: number[];
+                containsSpoilers: boolean;
+            }
+        ): Promise<boolean> => {
+            if (!userId) {
+                setError('Você precisa estar logado para avaliar');
+                return false;
+            }
+
+            setIsLoading(true);
+            setError(null);
+
+            try {
+                const res = await fetch('/api/reviews', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
                         book_id: bookId,
-                        status: 'want-to-read',
-                    });
+                        rating: review.rating,
+                        content: review.content || null,
+                        vibes: review.vibeIds,
+                        contains_spoilers: review.containsSpoilers,
+                    }),
+                });
+
+                if (!res.ok) {
+                    const data = await res.json();
+                    throw new Error(data.error || 'Failed to submit review');
+                }
+
+                return true;
+            } catch (err) {
+                const message = err instanceof Error ? err.message : 'Failed to submit review';
+                setError(message);
+                return false;
+            } finally {
+                setIsLoading(false);
+            }
+        },
+        [userId]
+    );
+
+    const toggleBookmark = useCallback(
+        async (bookId: string, isCurrentlySaved = false): Promise<boolean> => {
+            if (!userId) {
+                setError('Você precisa estar logado');
+                return false;
             }
 
-            return true;
-        } catch (err) {
-            const message = err instanceof Error ? err.message : 'Failed to toggle bookmark';
-            setError(message);
-            return false;
-        } finally {
-            setIsLoading(false);
-        }
-    }, [supabase, userId]);
+            setIsLoading(true);
+            setError(null);
+
+            try {
+                const res = isCurrentlySaved
+                    ? await fetch(`/api/user-books?book_id=${encodeURIComponent(bookId)}`, {
+                          method: 'DELETE',
+                      })
+                    : await fetch('/api/user-books', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ book_id: bookId, status: 'want-to-read' }),
+                      });
+
+                if (!res.ok) {
+                    const data = await res.json();
+                    throw new Error(data.error || 'Failed to toggle bookmark');
+                }
+
+                return true;
+            } catch (err) {
+                const message = err instanceof Error ? err.message : 'Failed to toggle bookmark';
+                setError(message);
+                return false;
+            } finally {
+                setIsLoading(false);
+            }
+        },
+        [userId]
+    );
 
     return {
         isLoading,

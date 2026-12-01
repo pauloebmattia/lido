@@ -49,7 +49,7 @@ export function SocialTicker({ initialActivities = [] }: SocialTickerProps) {
                     // Fetch details (need joins, so we fetch by ID)
                     const { data } = await supabase
                         .from('reviews')
-                        .select('rating, book:books(title), user:profiles(username, display_name)')
+                        .select('rating, book:editions(title), user:profiles(username, display_name)')
                         .eq('id', payload.new.id)
                         .single();
 

@@ -178,12 +178,23 @@ export function BookCard({
                     {book.authors?.join(', ') || 'Autor desconhecido'}
                 </p>
 
-                {/* Vibes */}
-                {vibes.length > 0 && (
+                {/* Vibes & Category Tags */}
+                {(vibes.length > 0 || (book.categories && book.categories.length > 0)) && (
                     <div className="flex flex-wrap gap-1.5 mt-3">
                         {vibes.slice(0, 2).map((vibe) => (
                             <VibeBadge key={vibe.id} vibe={vibe} size="xs" />
                         ))}
+                        {book.categories
+                            ?.filter((c) => c !== 'Geral' && c !== 'General')
+                            .slice(0, vibes.length > 0 ? 1 : 2)
+                            .map((cat) => (
+                                <span
+                                    key={cat}
+                                    className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-stone-100 text-stone-600 border border-stone-200/80"
+                                >
+                                    {cat}
+                                </span>
+                            ))}
                         {vibes.length > 2 && (
                             <span className="text-xs text-fade">+{vibes.length - 2}</span>
                         )}

@@ -1,10 +1,22 @@
 'use client';
 
 import { useState, useEffect, useCallback } from 'react';
-import { Search, X, Loader2, Plus, Book, List as ListIcon, Users, User, ChevronRight } from 'lucide-react';
+import {
+    Search,
+    X,
+    Loader2,
+    Plus,
+    Book,
+    List as ListIcon,
+    Users,
+    User,
+    ChevronRight,
+    CheckCircle2,
+    BookPlus,
+} from 'lucide-react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/Button';
-import type { CleanBookData } from '@/lib/google-books';
+import type { CatalogSearchCandidate } from '@/lib/catalog/types';
 import type { Profile } from '@/lib/supabase/types';
 
 interface SearchList {
@@ -23,80 +35,109 @@ interface SearchList {
 interface SearchModalProps {
     isOpen: boolean;
     onClose: () => void;
-    onSelectBook?: (book: CleanBookData) => void;
+    onSelectBook?: (book: CatalogSearchCandidate) => void;
 }
 
 type SearchTab = 'books' | 'lists' | 'users';
 
+function getSourceBadge(book: CatalogSearchCandidate) {
+    if (book.local_edition_id) {
+        if (book.confidence === 'high') {
+            return { label: 'Catálogo • Verificado', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+        }
+        if (book.confidence === 'pending') {
+            return { label: 'Pendente (seu cadastro)', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
+        }
+        return { label: 'No Catálogo', cls: 'bg-stone-100 text-stone-700 border-stone-200' };
+    }
+
+    if (book.verified_by?.length >= 2) {
+        return { label: 'Multi-fonte', cls: 'bg-sky-50 text-sky-700 border-sky-200' };
+    }
+    if (book.source === 'open_library') {
+        return { label: 'Open Library', cls: 'bg-stone-100 text-stone-600 border-stone-200' };
+    }
+    if (book.source === 'hardcover') {
+        return { label: 'Hardcover', cls: 'bg-stone-100 text-stone-600 border-stone-200' };
+    }
+    return { label: 'Google Books', cls: 'bg-stone-100 text-stone-600 border-stone-200' };
+}
+
 export function SearchModal({ isOpen, onClose, onSelectBook }: SearchModalProps) {
     const [activeTab, setActiveTab] = useState<SearchTab>('books');
     const [query, setQuery] = useState('');
-    const [bookResults, setBookResults] = useState<CleanBookData[]>([]);
+    const [bookResults, setBookResults] = useState<CatalogSearchCandidate[]>([]);
     const [listResults, setListResults] = useState<SearchList[]>([]);
     const [userResults, setUserResults] = useState<Profile[]>([]);
     const [isLoading, setIsLoading] = useState(false);
     const [hasSearched, setHasSearched] = useState(false);
 
-    // Reset results when tab changes
+    const setResults = useCallback(
+        (data: any[], tab: SearchTab = activeTab) => {
+            if (tab === 'books') setBookResults(data);
+            if (tab === 'lists') setListResults(data);
+            if (tab === 'users') setUserResults(data);
+        },
+        [activeTab]
+    );
+
+    const handleSearch = useCallback(
+        async (searchQuery: string, tab: SearchTab) => {
+            if (searchQuery.trim().length < 2) {
+                setResults([], tab);
+                setHasSearched(false);
+                return;
+            }
+
+            setIsLoading(true);
+            setHasSearched(true);
+
+            try {
+                let endpoint = '';
+                if (tab === 'books') endpoint = `/api/books/search?q=${encodeURIComponent(searchQuery)}`;
+                if (tab === 'lists') endpoint = `/api/lists/search?q=${encodeURIComponent(searchQuery)}`;
+                if (tab === 'users') endpoint = `/api/users/search?q=${encodeURIComponent(searchQuery)}`;
+
+                const response = await fetch(endpoint);
+                const data = await response.json();
+
+                if (tab === 'books') setBookResults(data.books || []);
+                if (tab === 'lists') setListResults(data.lists || []);
+                if (tab === 'users') setUserResults(data.users || []);
+            } catch (error) {
+                console.error('Error searching:', error);
+                setResults([], tab);
+            } finally {
+                setIsLoading(false);
+            }
+        },
+        [setResults]
+    );
+
     useEffect(() => {
-        setResults([]);
+        setResults([], activeTab);
         setHasSearched(false);
         if (query.trim().length >= 3) {
             handleSearch(query, activeTab);
         }
+        // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [activeTab]);
 
-    const setResults = (data: any[]) => {
-        if (activeTab === 'books') setBookResults(data);
-        if (activeTab === 'lists') setListResults(data);
-        if (activeTab === 'users') setUserResults(data);
-    };
-
-    const handleSearch = useCallback(async (searchQuery: string, tab: SearchTab) => {
-        if (searchQuery.length < 3) {
-            setResults([]);
-            setHasSearched(false);
-            return;
-        }
-
-        setIsLoading(true);
-        setHasSearched(true);
-
-        try {
-            let limit = tab === 'books' ? '' : '&limit=20'; // existing apis support limit?
-            let endpoint = '';
-
-            if (tab === 'books') endpoint = `/api/books/search?q=${encodeURIComponent(searchQuery)}`;
-            if (tab === 'lists') endpoint = `/api/lists/search?q=${encodeURIComponent(searchQuery)}`;
-            if (tab === 'users') endpoint = `/api/users/search?q=${encodeURIComponent(searchQuery)}`;
-
-            const response = await fetch(endpoint);
-            const data = await response.json();
-
-            if (tab === 'books') setBookResults(data.books || []);
-            if (tab === 'lists') setListResults(data.lists || []);
-            if (tab === 'users') setUserResults(data.users || []);
-
-        } catch (error) {
-            console.error('Error searching:', error);
-            setResults([]);
-        } finally {
-            setIsLoading(false);
-        }
-    }, []);
-
-    // Debounce effect
     useEffect(() => {
         const timer = setTimeout(() => {
-            if (query) {
+            if (query.trim().length >= 2) {
                 handleSearch(query, activeTab);
+            } else {
+                setBookResults([]);
+                setListResults([]);
+                setUserResults([]);
+                setHasSearched(false);
             }
-        }, 500);
+        }, 450);
 
         return () => clearTimeout(timer);
     }, [query, activeTab, handleSearch]);
 
-    // Close on Escape
     useEffect(() => {
         const handleKeyDown = (e: KeyboardEvent) => {
             if (e.key === 'Escape') onClose();
@@ -105,7 +146,6 @@ export function SearchModal({ isOpen, onClose, onSelectBook }: SearchModalProps)
         if (isOpen) {
             document.addEventListener('keydown', handleKeyDown);
             document.body.style.overflow = 'hidden';
-            // Auto focus input is handled by autoFocus prop
         }
 
         return () => {
@@ -133,42 +173,102 @@ export function SearchModal({ isOpen, onClose, onSelectBook }: SearchModalProps)
 
             if (isEmpty) {
                 return (
-                    <div className="py-12 text-center">
-                        <p className="text-fade">Nenhum resultado encontrado para "{query}"</p>
+                    <div className="py-12 px-6 text-center space-y-4">
+                        <p className="text-fade">Nenhum resultado encontrado para &ldquo;{query}&rdquo;</p>
+                        {activeTab === 'books' && (
+                            <Link
+                                href={`/books/add/manual${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''}`}
+                                onClick={onClose}
+                            >
+                                <Button variant="secondary" size="sm">
+                                    <BookPlus size={16} className="mr-2" />
+                                    Buscar por ISBN ou cadastrar manualmente
+                                </Button>
+                            </Link>
+                        )}
                     </div>
                 );
             }
 
             if (activeTab === 'books') {
                 return (
-                    <div className="divide-y divide-stone-100">
-                        {bookResults.map((book) => (
-                            <div
-                                key={book.google_books_id}
-                                className="flex gap-4 p-4 hover:bg-stone-50 transition-colors cursor-pointer group"
-                                onClick={() => onSelectBook?.(book)}
-                            >
-                                <div className="flex-shrink-0">
-                                    {book.cover_thumbnail ? (
-                                        <img src={book.cover_thumbnail} alt={book.title} className="w-12 h-18 rounded-lg object-cover shadow-sm group-hover:scale-105 transition-transform" />
-                                    ) : (
-                                        <div className="w-12 h-18 rounded-lg bg-stone-200 flex items-center justify-center">
-                                            <span className="text-xs text-fade">Sem capa</span>
+                    <div>
+                        <div className="divide-y divide-stone-100">
+                            {bookResults.map((book) => {
+                                const badge = getSourceBadge(book);
+                                const year = book.published_date?.slice(0, 4);
+                                const editionMeta = [
+                                    book.publisher,
+                                    year,
+                                    book.page_count ? `${book.page_count} págs.` : null,
+                                    book.isbn_13 ? `ISBN ${book.isbn_13}` : null,
+                                ]
+                                    .filter(Boolean)
+                                    .join(' • ');
+
+                                return (
+                                    <div
+                                        key={`${book.source}-${book.local_edition_id || book.external_edition_id || book.external_work_id || book.google_books_id}`}
+                                        className="flex gap-4 p-4 hover:bg-stone-50 transition-colors cursor-pointer group"
+                                        onClick={() => onSelectBook?.(book)}
+                                    >
+                                        <div className="flex-shrink-0">
+                                            {book.cover_thumbnail ? (
+                                                <img
+                                                    src={book.cover_thumbnail}
+                                                    alt={book.title}
+                                                    className="w-12 h-18 rounded-lg object-cover shadow-sm group-hover:scale-105 transition-transform"
+                                                />
+                                            ) : (
+                                                <div className="w-12 h-18 rounded-lg bg-stone-200 flex items-center justify-center">
+                                                    <span className="text-[10px] text-fade text-center px-1">Sem capa</span>
+                                                </div>
+                                            )}
                                         </div>
-                                    )}
-                                </div>
-                                <div className="flex-1 min-w-0 self-center">
-                                    <h3 className="font-medium text-ink line-clamp-1">{book.title}</h3>
-                                    <p className="text-sm text-fade line-clamp-1">{book.authors.join(', ')}</p>
-                                </div>
-                                <div className="flex-shrink-0 self-center">
-                                    <Button variant="ghost" size="sm">
-                                        <Plus size={16} className="mr-1" />
-                                        Adicionar
-                                    </Button>
-                                </div>
-                            </div>
-                        ))}
+                                        <div className="flex-1 min-w-0 self-center">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                                <h3 className="font-medium text-ink line-clamp-1">{book.title}</h3>
+                                                <span
+                                                    className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full border ${badge.cls}`}
+                                                >
+                                                    {book.local_edition_id && book.confidence === 'high' && (
+                                                        <CheckCircle2 size={10} />
+                                                    )}
+                                                    {badge.label}
+                                                </span>
+                                            </div>
+                                            <p className="text-sm text-fade line-clamp-1">
+                                                {book.authors.length > 0 ? book.authors.join(', ') : 'Autor não informado'}
+                                            </p>
+                                            {editionMeta && (
+                                                <p className="text-xs text-stone-400 line-clamp-1 mt-0.5">
+                                                    {editionMeta}
+                                                </p>
+                                            )}
+                                        </div>
+                                        <div className="flex-shrink-0 self-center">
+                                            <Button variant="ghost" size="sm">
+                                                <Plus size={16} className="mr-1" />
+                                                Selecionar
+                                            </Button>
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                        <div className="p-4 bg-stone-50 border-t border-stone-100 flex items-center justify-between gap-4">
+                            <span className="text-xs text-fade">
+                                Não encontrou sua edição exata?
+                            </span>
+                            <Link
+                                href={`/books/add/manual${query.trim() ? `?q=${encodeURIComponent(query.trim())}` : ''}`}
+                                onClick={onClose}
+                                className="text-xs font-medium text-accent hover:underline flex items-center gap-1"
+                            >
+                                <BookPlus size={14} />
+                                Buscar por ISBN / Cadastro manual
+                            </Link>
+                        </div>
                     </div>
                 );
             }
@@ -233,22 +333,29 @@ export function SearchModal({ isOpen, onClose, onSelectBook }: SearchModalProps)
         }
 
         return (
-            <div className="py-12 text-center text-fade">
-                Comece a digitar para buscar {activeTab === 'books' ? 'livros' : activeTab === 'lists' ? 'listas' : 'pessoas'}...
+            <div className="py-12 text-center text-fade space-y-3">
+                <p>
+                    Comece a digitar {activeTab === 'books' ? 'título, autor ou ISBN' : activeTab === 'lists' ? 'o nome da lista' : 'nome ou @usuário'}...
+                </p>
+                {activeTab === 'books' && (
+                    <Link
+                        href="/books/add/manual"
+                        onClick={onClose}
+                        className="inline-flex items-center gap-1.5 text-xs font-medium text-accent hover:underline"
+                    >
+                        <BookPlus size={14} />
+                        Tenho o ISBN do livro
+                    </Link>
+                )}
             </div>
         );
     };
 
     return (
         <div className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4">
-            <div
-                className="absolute inset-0 bg-black/50 backdrop-blur-sm"
-                onClick={onClose}
-            />
+            <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" onClick={onClose} />
 
             <div className="relative w-full max-w-2xl bg-paper rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh]">
-                {/* Header */}
-                {/* Header */}
                 <div className="p-6 border-b border-stone-200 bg-white z-10">
                     <h2 className="text-lg font-serif font-medium text-ink mb-4">O que você deseja pesquisar?</h2>
 
@@ -259,9 +366,11 @@ export function SearchModal({ isOpen, onClose, onSelectBook }: SearchModalProps)
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
                             placeholder={
-                                activeTab === 'books' ? "Buscar livros..." :
-                                    activeTab === 'lists' ? "Buscar listas..." :
-                                        "Buscar pessoas..."
+                                activeTab === 'books'
+                                    ? 'Buscar por título, autor ou ISBN...'
+                                    : activeTab === 'lists'
+                                      ? 'Buscar listas...'
+                                      : 'Buscar pessoas...'
                             }
                             className="flex-1 bg-transparent text-lg text-ink placeholder:text-fade/70 outline-none"
                             autoFocus
@@ -272,34 +381,45 @@ export function SearchModal({ isOpen, onClose, onSelectBook }: SearchModalProps)
                             </button>
                         )}
                     </div>
-                    {/* Close Modal Button - Moved outside input container */}
-                    <button onClick={onClose} className="absolute top-6 right-6 p-2 text-fade hover:text-ink hover:bg-stone-100 rounded-full transition-colors">
+
+                    <button
+                        onClick={onClose}
+                        className="absolute top-6 right-6 p-2 text-fade hover:text-ink hover:bg-stone-100 rounded-full transition-colors"
+                    >
                         <span className="sr-only">Fechar</span>
                         <X size={24} />
                     </button>
 
-                    {/* Tabs */}
                     <div className="flex items-center gap-2">
                         <button
                             onClick={() => setActiveTab('books')}
-                            className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all ${activeTab === 'books' ? 'bg-ink text-paper' : 'bg-stone-100 text-fade hover:bg-stone-200 hover:text-ink'
-                                }`}
+                            className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all ${
+                                activeTab === 'books'
+                                    ? 'bg-ink text-paper'
+                                    : 'bg-stone-100 text-fade hover:bg-stone-200 hover:text-ink'
+                            }`}
                         >
                             <Book size={16} />
                             Livros
                         </button>
                         <button
                             onClick={() => setActiveTab('lists')}
-                            className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all ${activeTab === 'lists' ? 'bg-ink text-paper' : 'bg-stone-100 text-fade hover:bg-stone-200 hover:text-ink'
-                                }`}
+                            className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all ${
+                                activeTab === 'lists'
+                                    ? 'bg-ink text-paper'
+                                    : 'bg-stone-100 text-fade hover:bg-stone-200 hover:text-ink'
+                            }`}
                         >
                             <ListIcon size={16} />
                             Listas
                         </button>
                         <button
                             onClick={() => setActiveTab('users')}
-                            className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all ${activeTab === 'users' ? 'bg-ink text-paper' : 'bg-stone-100 text-fade hover:bg-stone-200 hover:text-ink'
-                                }`}
+                            className={`flex items-center gap-2 px-4 py-2 rounded-full text-sm font-medium transition-all ${
+                                activeTab === 'users'
+                                    ? 'bg-ink text-paper'
+                                    : 'bg-stone-100 text-fade hover:bg-stone-200 hover:text-ink'
+                            }`}
                         >
                             <Users size={16} />
                             Pessoas
@@ -307,10 +427,7 @@ export function SearchModal({ isOpen, onClose, onSelectBook }: SearchModalProps)
                     </div>
                 </div>
 
-                {/* Results Area */}
-                <div className="overflow-y-auto flex-1 min-h-[300px]">
-                    {renderResults()}
-                </div>
+                <div className="overflow-y-auto flex-1 min-h-[300px]">{renderResults()}</div>
             </div>
         </div>
     );

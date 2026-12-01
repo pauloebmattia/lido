@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/Input';
 import { Button } from '@/components/ui/Button';
 import { createClient } from '@/lib/supabase/client';
 import { translateCategory } from '@/lib/utils';
+import { mapEditionRowToBook } from '@/lib/catalog/mapper';
 import type { Book, Profile, Vibe } from '@/lib/supabase/types';
 
 const CATEGORIES = [
@@ -64,14 +65,14 @@ export default function IndieBooksPage() {
             // 2. Fetch Indie Books (Early Access)
             const { data: eaBooks } = await supabase
                 .from('early_access_books')
-                .select('book:books(*)')
+                .select('book:editions(*, work:works(*))')
                 .eq('is_approved', true)
                 .order('created_at', { ascending: false });
 
             if (eaBooks) {
                 const booksData = eaBooks
                     .filter((item: any) => item.book)
-                    .map((item: any) => item.book);
+                    .map((item: any) => mapEditionRowToBook(item.book));
                 setBooks(booksData);
             }
 

@@ -1,5 +1,8 @@
 import { createClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/service';
 import { NextResponse } from 'next/server';
+import { toGoogleBookCandidate } from '@/lib/google-books';
+import { upsertCatalogCandidate } from '@/lib/catalog/upsert';
 
 export async function GET(request: Request) {
     const { searchParams } = new URL(request.url);
@@ -63,6 +66,8 @@ export async function GET(request: Request) {
 
     let addedCount = 0;
 
+    const service = createServiceClient();
+
     for (const item of data.items) {
         const volumeInfo = item.volumeInfo;
 
@@ -71,34 +76,21 @@ export async function GET(request: Request) {
             continue;
         }
 
-        // 2. Insert into 'books' table first
-        const { data: book, error: bookError } = await supabase
-            .from('books')
-            .upsert({
-                google_books_id: item.id,
-                title: volumeInfo.title,
-                authors: volumeInfo.authors || ['Unknown'],
-                description: volumeInfo.description,
-                cover_url: volumeInfo.imageLinks?.thumbnail?.replace('http:', 'https:'),
-                cover_thumbnail: volumeInfo.imageLinks?.smallThumbnail?.replace('http:', 'https:'),
-                page_count: volumeInfo.pageCount,
-                published_date: volumeInfo.publishedDate,
-                publisher: volumeInfo.publisher,
-                categories: volumeInfo.categories,
-                added_by: user.id // Admin adds it
-            }, { onConflict: 'google_books_id' })
-            .select()
-            .single();
+        // 2. Canonical Work/Edition upsert + indie entry
+        const candidate = toGoogleBookCandidate(item);
+        candidate.isIndie = true;
+        candidate.actorUserId = user.id;
 
-        if (book) {
-            // 3. Insert into 'early_access_books' as Mock Indie
-            const { error: indieError } = await supabase.from('early_access_books').insert({
-                book_id: book.id,
-                author_id: user.id, // Current admin is the author of these seeds
+        const upserted = await upsertCatalogCandidate(candidate).catch(() => null);
+
+        if (upserted) {
+            const { error: indieError } = await service.from('early_access_books').insert({
+                book_id: upserted.editionId,
+                author_id: user.id,
                 file_path: 'https://example.com/dummy.pdf',
                 file_type: 'pdf',
                 xp_bonus: 100,
-                is_approved: false // Pending approval to test admin flow!
+                is_approved: false,
             });
             if (!indieError) addedCount++;
         }

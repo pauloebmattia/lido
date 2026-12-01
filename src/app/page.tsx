@@ -7,6 +7,7 @@ import { Tagline } from '@/components/Logo';
 import { DEFAULT_VIBES } from '@/components/VibeBadge';
 import { ImmersiveHero } from '@/components/ImmersiveHero';
 import { SocialTicker } from '@/components/SocialTicker';
+import { mapEditionRowToBook } from '@/lib/catalog/mapper';
 import type { Book } from '@/lib/supabase/types';
 
 export default async function HomePage() {
@@ -69,14 +70,16 @@ export default async function HomePage() {
 
   if (sortedBookIds.length > 0) {
     const { data: scoredBooks } = await supabase
-      .from('books')
-      .select('*')
-      .in('id', sortedBookIds);
+      .from('editions')
+      .select('*, work:works(*)')
+      .in('id', sortedBookIds)
+      .in('confidence', ['high', 'medium']);
 
     if (scoredBooks) {
+      const mappedScored = scoredBooks.map(mapEditionRowToBook);
       // Maintain score order
       trendingBooks = sortedBookIds
-        .map(id => scoredBooks.find(b => b.id === id))
+        .map(id => mappedScored.find(b => b.id === id))
         .filter((b): b is Book => b !== undefined);
     }
   }
@@ -85,13 +88,14 @@ export default async function HomePage() {
   if (trendingBooks.length < 4) {
     const excludeIds = trendingBooks.map(b => b.id);
     const { data: recentBooks } = await supabase
-      .from('books')
-      .select('*')
+      .from('editions')
+      .select('*, work:works(*)')
+      .in('confidence', ['high', 'medium'])
       .order('created_at', { ascending: false })
       .limit(4 - trendingBooks.length);
 
     if (recentBooks) {
-      const filtered = recentBooks.filter(b => !excludeIds.includes(b.id));
+      const filtered = recentBooks.map(mapEditionRowToBook).filter(b => !excludeIds.includes(b.id));
       trendingBooks = [...trendingBooks, ...filtered].slice(0, 4);
     }
   }
@@ -114,7 +118,7 @@ export default async function HomePage() {
         .select(`
                 status,
                 updated_at,
-                book:books!book_id(*),
+                book:editions!book_id(*, work:works(*)),
                 user:profiles!user_id(username, display_name, avatar_url)
             `)
         .in('user_id', followingIds)
@@ -125,13 +129,14 @@ export default async function HomePage() {
         const bookMap = new Map();
         activity.forEach((item: any) => {
           if (!item.book) return;
-          if (!bookMap.has(item.book.id)) {
-            bookMap.set(item.book.id, {
-              ...item.book,
+          const mappedBook = mapEditionRowToBook(item.book);
+          if (!bookMap.has(mappedBook.id)) {
+            bookMap.set(mappedBook.id, {
+              ...mappedBook,
               friends_interaction: []
             });
           }
-          const entry = bookMap.get(item.book.id);
+          const entry = bookMap.get(mappedBook.id);
           // Avoid duplicate users
           if (!entry.friends_interaction.some((f: any) => f.username === item.user.username)) {
             entry.friends_interaction.push(item.user);
@@ -143,29 +148,35 @@ export default async function HomePage() {
   }
 
   // Buscar livros indie (Recent Early Access)
-  const { data: indieBooks } = await supabase
+  const { data: rawIndieBooks } = await supabase
     .from('early_access_books')
     .select(`
-      book:books!inner(*)
+      book:editions!inner(*, work:works(*))
     `)
+    .eq('is_approved', true)
     .limit(4)
     .order('created_at', { ascending: false });
+
+  const indieBooks = (rawIndieBooks || []).map((item: any) => ({
+    ...item,
+    book: item.book ? mapEditionRowToBook(item.book) : null,
+  }));
 
   // --- FETCH REAL ACTIVITY FOR TICKER ---
   const [reviewsRes, listsRes, readingRes] = await Promise.all([
     supabase
       .from('reviews')
-      .select('created_at, rating, book:books(title), user:profiles(username, display_name)')
+      .select('created_at, rating, book:editions(title), user:profiles(username, display_name)')
       .order('created_at', { ascending: false })
       .limit(5),
     supabase
       .from('book_lists')
-      .select('created_at, title, user:profiles(username, display_name)')
+      .select('created_at, name, user:profiles(username, display_name)')
       .order('created_at', { ascending: false })
       .limit(3),
     supabase
       .from('user_books')
-      .select('updated_at, status, book:books(title), user:profiles(username, display_name)')
+      .select('updated_at, status, book:editions(title), user:profiles(username, display_name)')
       .order('updated_at', { ascending: false })
       .limit(5)
   ]);
@@ -193,7 +204,7 @@ export default async function HomePage() {
         type: 'list',
         user: l.user.display_name || l.user.username,
         action: 'criou a lista',
-        book: l.title, // using book field for list title to fit layout
+        book: l.name || l.title, // using book field for list title to fit layout
         detail: '',
         date: new Date(l.created_at)
       });

@@ -1,5 +1,6 @@
-import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
+import { toGoogleBookCandidate } from '@/lib/google-books';
+import { upsertCatalogCandidate } from '@/lib/catalog/upsert';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60; // 60 seconds max for this route
@@ -38,12 +39,6 @@ export async function GET(request: Request) {
             error: 'Service Role Key não configurada. Adicione SUPABASE_SERVICE_ROLE_KEY ao .env.local'
         }, { status: 401 });
     }
-
-    // Create Admin Supabase Client (bypasses RLS)
-    const supabase = createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        serviceRoleKey
-    );
 
     const results: any[] = [];
     const errors: string[] = [];
@@ -92,41 +87,11 @@ export async function GET(request: Request) {
                 continue;
             }
 
-            // Get ISBN
-            const isbn = bookData.industryIdentifiers?.find((id: any) => id.type === 'ISBN_13')?.identifier ||
-                bookData.industryIdentifiers?.find((id: any) => id.type === 'ISBN_10')?.identifier ||
-                `GBOOKS-${item.id}`; // Fallback to Google ID if no ISBN
-
-            const coverUrl = getCoverUrl(bookData.imageLinks, item.id);
-
             try {
-                const { data: inserted, error } = await supabase
-                    .from('books')
-                    .upsert({
-                        google_books_id: item.id,
-                        isbn: isbn,
-                        title: bookData.title,
-                        subtitle: bookData.subtitle || null,
-                        authors: bookData.authors || ['Autor Desconhecido'],
-                        publisher: bookData.publisher || null,
-                        published_date: normalizeDate(bookData.publishedDate),
-                        description: bookData.description,
-                        page_count: bookData.pageCount || null,
-                        language: bookData.language || 'pt',
-                        cover_url: coverUrl,
-                        cover_thumbnail: bookData.imageLinks?.smallThumbnail?.replace('http:', 'https:') || coverUrl,
-                        categories: bookData.categories || [category],
-                        avg_rating: bookData.averageRating || 0,
-                        ratings_count: bookData.ratingsCount || 0,
-                        is_verified: true,
-                    }, { onConflict: 'isbn' })
-                    .select('id, title');
-
-                if (error) {
-                    errors.push(`DB Error (${bookData.title}): ${error.message}`);
-                } else if (inserted && inserted.length > 0) {
-                    results.push({ id: inserted[0].id, title: inserted[0].title });
-                }
+                const candidate = toGoogleBookCandidate(item);
+                if (!candidate.categories?.length) candidate.categories = [category];
+                const upserted = await upsertCatalogCandidate(candidate);
+                results.push({ id: upserted.editionId, title: upserted.edition.title });
             } catch (e: any) {
                 errors.push(`Exception (${bookData.title}): ${e.message}`);
             }

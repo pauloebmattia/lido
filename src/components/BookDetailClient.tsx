@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { Star, BookOpen, Users, Calendar, Bookmark, PenLine, Trash2, Edit3 } from 'lucide-react';
+import { Star, BookOpen, Users, Calendar, Bookmark, PenLine, Trash2, Edit3, ShieldCheck, Layers } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { NavBar } from '@/components/NavBar';
@@ -54,6 +54,15 @@ function RatingStars({ rating, size = 16 }: { rating: number; size?: number }) {
 
 export function BookDetailClient({ id }: { id: string }) {
     const [book, setBook] = useState<Book | null>(null);
+    const [siblingEditions, setSiblingEditions] = useState<Array<{
+        id: string;
+        title: string;
+        publisher: string | null;
+        published_year: number | null;
+        page_count: number | null;
+        isbn_13: string | null;
+        language: string;
+    }>>([]);
     const [reviews, setReviews] = useState<ReviewWithUser[]>([]);
     const [user, setUser] = useState<Profile | null>(null);
     const [loading, setLoading] = useState(true);
@@ -102,66 +111,61 @@ export function BookDetailClient({ id }: { id: string }) {
                     setCurrentStatus(statusMap[userBook.status] || null);
                 }
 
-                // --- FRIEND ACTIVITY LOGIC ---
-                // Fetch friends who interacted with this book
-                // 1. Get IDs of people I follow
-                const { data: myFollows } = await supabase
-                    .from('user_follows')
-                    .select('following_id')
-                    .eq('follower_id', authUser.id);
-
-                const followingIds = myFollows?.map(f => f.following_id) || [];
-
-                if (followingIds.length > 0) {
-                    // 2. Check their interactions (user_books)
-                    const { data: friendsBooks } = await supabase
-                        .from('user_books')
-                        .select('user_id, status, user:profiles(display_name, username, avatar_url)')
-                        .eq('book_id', id)
-                        .in('user_id', followingIds)
-                        .not('status', 'eq', 'want-to-read') // Only actual interactions (reading/read/dnf)
-                        .limit(5); // Fetch top 5 to show names
-
-                    // 3. Get total count
-                    const { count: friendsCount } = await supabase
-                        .from('user_books')
-                        .select('*', { count: 'exact', head: true })
-                        .eq('book_id', id)
-                        .in('user_id', followingIds)
-                        .not('status', 'eq', 'want-to-read');
-
-                    if (friendsBooks && friendsBooks.length > 0) {
-                        setFriendActivity({
-                            interactors: friendsBooks.map((fb: any) => fb.user),
-                            count: friendsCount || friendsBooks.length,
-                            sampleStatus: friendsBooks[0].status // mostly for "read" vs "reading" context if needed
-                        });
+                // --- FRIEND ACTIVITY LOGIC (por Obra/Edição via API) ---
+                try {
+                    const friendsRes = await fetch(`/api/books/${id}/friends`);
+                    if (friendsRes.ok) {
+                        const friendsJson = await friendsRes.json();
+                        const interactors = (friendsJson.friends || [])
+                            .map((fb: any) => fb.user)
+                            .filter(Boolean);
+                        if (interactors.length > 0) {
+                            setFriendActivity({
+                                interactors,
+                                count: interactors.length,
+                                sampleStatus: friendsJson.friends[0].status,
+                            });
+                        }
                     }
+                } catch {
+                    // silencia erro não-crítico
                 }
             }
 
-            // 2. Fetch Book
-            const { data: bookData } = await supabase
-                .from('books')
-                .select('*')
-                .eq('id', id)
-                .single();
+            // 2. Fetch Canonical Book (Edition + Work + Sibling Editions + Alias resolution)
+            let fetchedBook: Book | null = null;
+            try {
+                const bookRes = await fetch(`/api/books/${encodeURIComponent(id)}`);
+                if (bookRes.ok) {
+                    const data = await bookRes.json();
+                    if (data.redirectTo && data.redirectTo !== id) {
+                        router.replace(`/books/${data.redirectTo}`);
+                        return;
+                    }
+                    fetchedBook = data.book || null;
+                    setSiblingEditions(data.siblingEditions || []);
+                }
+            } catch (err) {
+                console.error('Error fetching canonical book:', err);
+            }
 
-            if (bookData) {
-                setBook(bookData);
+            if (fetchedBook) {
+                setBook(fetchedBook);
 
-                // 3. Fetch Reviews
-                const { data: reviewsData } = await supabase
+                // 3. Fetch Reviews (por Obra para reunir avaliações de todas as edições)
+                const reviewsQuery = supabase
                     .from('reviews')
                     .select(`
                         id, user_id, rating, content, created_at, likes_count, comments_count,
                         user:profiles!user_id(id, username, display_name, avatar_url),
                         vibes:vibes(*)
                     `)
-                    .eq('book_id', id)
                     .order('created_at', { ascending: false });
 
-                // Cast to correct type since Supabase types are inferred differently
+                const { data: reviewsData } = fetchedBook.work_id
+                    ? await reviewsQuery.eq('work_id', fetchedBook.work_id)
+                    : await reviewsQuery.eq('book_id', id);
+
                 setReviews((reviewsData as any) || []);
             }
 
@@ -249,15 +253,17 @@ export function BookDetailClient({ id }: { id: string }) {
 
             if (response.ok) {
                 setShowReviewForm(false);
-                // Refresh reviews
-                const { data: reviewsData } = await supabase
+                // Refresh reviews (por Obra)
+                const q = supabase
                     .from('reviews')
                     .select(`
                         id, user_id, rating, content, created_at, likes_count, comments_count,
                         user:profiles!user_id(id, username, display_name, avatar_url)
                     `)
-                    .eq('book_id', book.id)
                     .order('created_at', { ascending: false });
+                const { data: reviewsData } = book.work_id
+                    ? await q.eq('work_id', book.work_id)
+                    : await q.eq('book_id', book.id);
                 setReviews((reviewsData as any) || []);
 
                 // Also update book's current status to read
@@ -369,12 +375,13 @@ export function BookDetailClient({ id }: { id: string }) {
                                     onClick={async () => {
                                         const newUrl = prompt('URL da nova capa (Alta Resolução):', book.cover_url || '');
                                         if (newUrl && newUrl !== book.cover_url) {
-                                            const { error } = await supabase
-                                                .from('books')
-                                                .update({ cover_url: newUrl, cover_thumbnail: newUrl })
-                                                .eq('id', book.id);
+                                            const res = await fetch(`/api/books/${book.id}`, {
+                                                method: 'PATCH',
+                                                headers: { 'Content-Type': 'application/json' },
+                                                body: JSON.stringify({ cover_url: newUrl, cover_thumbnail: newUrl }),
+                                            });
 
-                                            if (!error) {
+                                            if (res.ok) {
                                                 setBook({ ...book, cover_url: newUrl, cover_thumbnail: newUrl });
                                                 alert('Capa atualizada!');
                                                 router.refresh();
@@ -402,10 +409,11 @@ export function BookDetailClient({ id }: { id: string }) {
                                     <button
                                         className="bg-red-600/90 text-white p-2 rounded-full hover:scale-110 transition-transform shadow-lg backdrop-blur-sm"
                                         onClick={async () => {
-                                            if (confirm('Tem certeza que deseja EXCLUIR este livro? Esta ação não pode ser desfeita.')) {
-                                                const { error } = await supabase.from('books').delete().eq('id', book.id);
-                                                if (error) {
-                                                    alert('Erro ao excluir: ' + error.message);
+                                            if (confirm('Tem certeza que deseja EXCLUIR esta edição? Esta ação não pode ser desfeita.')) {
+                                                const res = await fetch(`/api/books/${book.id}`, { method: 'DELETE' });
+                                                if (!res.ok) {
+                                                    const err = await res.json().catch(() => ({}));
+                                                    alert('Erro ao excluir: ' + (err.error || 'Erro desconhecido'));
                                                 } else {
                                                     alert('Livro excluído com sucesso!');
                                                     router.push('/books');
@@ -460,10 +468,38 @@ export function BookDetailClient({ id }: { id: string }) {
                                     <Users size={18} />
                                     <span>{book.ratings_count || 0} avaliações</span>
                                 </div>
-                                <div className="flex items-center gap-1 text-fade">
-                                    <BookOpen size={18} />
-                                    <span>{book.page_count} páginas</span>
-                                </div>
+                                {(book.readers_count ?? 0) > 0 && (
+                                    <div className="flex items-center gap-1 text-fade">
+                                        <BookOpen size={18} />
+                                        <span>{book.readers_count} {book.readers_count === 1 ? 'leitor leu' : 'leitores leram'} a obra</span>
+                                    </div>
+                                )}
+                                {book.page_count && (
+                                    <div className="flex items-center gap-1 text-fade">
+                                        <BookOpen size={18} />
+                                        <span>{book.page_count} páginas (esta edição)</span>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Badge de confiabilidade do catálogo */}
+                            <div className="mt-4 flex flex-wrap justify-center lg:justify-start gap-2">
+                                <span
+                                    className={`inline-flex items-center gap-1.5 text-xs px-3 py-1 rounded-full border ${
+                                        book.confidence === 'high'
+                                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                                            : book.confidence === 'pending'
+                                              ? 'bg-amber-50 text-amber-700 border-amber-200'
+                                              : 'bg-stone-100 text-stone-700 border-stone-200'
+                                    }`}
+                                >
+                                    <ShieldCheck size={13} />
+                                    {book.confidence === 'high'
+                                        ? 'Verificado por múltiplas fontes'
+                                        : book.confidence === 'pending'
+                                          ? 'Cadastro pendente de confirmação'
+                                          : 'Catálogo verificado'}
+                                </span>
                             </div>
 
                             <div className="mt-6 flex flex-wrap justify-center lg:justify-start gap-2">
@@ -505,21 +541,53 @@ export function BookDetailClient({ id }: { id: string }) {
                             </div>
 
                             <div className="mt-8 pt-6 border-t border-stone-200 flex flex-wrap justify-center lg:justify-start gap-6 text-sm text-fade">
-                                <div>
-                                    <span className="font-medium text-ink">Editora:</span> {book.publisher}
-                                </div>
+                                {book.publisher && (
+                                    <div>
+                                        <span className="font-medium text-ink">Editora:</span> {book.publisher}
+                                    </div>
+                                )}
                                 {book.published_date && (
                                     <div className="flex items-center gap-2">
                                         <Calendar size={16} />
                                         <span>{new Date(book.published_date).getFullYear()}</span>
                                     </div>
                                 )}
-                                {book.isbn && (
+                                {(book.isbn_13 || book.isbn) && (
                                     <div>
-                                        <span className="font-medium text-ink">ISBN:</span> {book.isbn}
+                                        <span className="font-medium text-ink">ISBN:</span> {book.isbn_13 || book.isbn}
                                     </div>
                                 )}
                             </div>
+
+                            {siblingEditions.length > 1 && (
+                                <div className="mt-6 pt-4 border-t border-stone-100">
+                                    <p className="text-xs font-medium uppercase tracking-wider text-fade mb-2 flex items-center justify-center lg:justify-start gap-1.5">
+                                        <Layers size={14} />
+                                        Outras edições desta obra ({siblingEditions.length})
+                                    </p>
+                                    <div className="flex flex-wrap justify-center lg:justify-start gap-2">
+                                        {siblingEditions.map((ed) => (
+                                            <Link
+                                                key={ed.id}
+                                                href={`/books/${ed.id}`}
+                                                className={`text-xs px-3 py-1.5 rounded-lg border transition-colors ${
+                                                    ed.id === book.id
+                                                        ? 'border-accent bg-accent/10 text-accent font-medium'
+                                                        : 'border-stone-200 text-fade hover:border-stone-300 hover:text-ink'
+                                                }`}
+                                            >
+                                                {[
+                                                    ed.publisher || 'Edição',
+                                                    ed.published_year,
+                                                    ed.page_count ? `${ed.page_count}p` : null,
+                                                ]
+                                                    .filter(Boolean)
+                                                    .join(' • ')}
+                                            </Link>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
                         </div>
                     </div>
                 </section>

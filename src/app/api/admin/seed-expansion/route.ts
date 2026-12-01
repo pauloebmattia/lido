@@ -1,6 +1,7 @@
 import { createClient } from '@/lib/supabase/server';
 import { NextResponse } from 'next/server';
 import { searchAndCleanBooks, CleanBookData } from '@/lib/google-books';
+import { upsertCatalogCandidate } from '@/lib/catalog/upsert';
 
 // List of specific titles to search
 const TARGET_TITLES = [
@@ -38,66 +39,33 @@ export async function GET(request: Request) {
     let skippedCount = 0;
 
     async function processBook(book: CleanBookData) {
-        // STRICT FILTER: Must have cover and description
         if (!book.cover_url && !book.cover_thumbnail) return 'skipped_no_cover';
-        // if (!book.description) return 'skipped_no_desc'; // Optional: user preferred "more info" but cover is critical
 
-        // Check if exists
-        // Check if exists
-        const { data: existing } = await supabase
-            .from('books')
-            .select('id, cover_url')
-            .eq('google_books_id', book.google_books_id)
-            .maybeSingle();
-
-        if (existing) {
-            // UPDATE COVER logic: If new cover is likely better (or just update to be safe with new cleaning logic)
-            // We can just update the cover_url and cover_thumbnail
-            if (book.cover_url && book.cover_url !== existing.cover_url) {
-                await supabase
-                    .from('books')
-                    .update({
-                        cover_url: book.cover_url,
-                        cover_thumbnail: book.cover_thumbnail
-                    })
-                    .eq('id', existing.id);
-                return 'updated_cover';
-            }
-            return 'skipped_exists';
-        }
-
-        // Insert
-        let formattedDate: string | null = null;
-        if (book.published_date) {
-            const date = book.published_date;
-            if (/^\d{4}$/.test(date)) formattedDate = `${date}-01-01`;
-            else if (/^\d{4}-\d{2}$/.test(date)) formattedDate = `${date}-01`;
-            else if (/^\d{4}-\d{2}-\d{2}$/.test(date)) formattedDate = date;
-        }
-
-        const { error } = await supabase.from('books').insert({
-            title: book.title,
-            subtitle: book.subtitle,
-            authors: book.authors,
-            publisher: book.publisher,
-            published_date: formattedDate,
-            description: book.description,
-            page_count: book.page_count,
-            cover_url: book.cover_url || book.cover_thumbnail, // Prefer High Res
-            cover_thumbnail: book.cover_thumbnail,
-            language: book.language,
-            categories: book.categories,
-            isbn: book.isbn,
-            google_books_id: book.google_books_id,
-            added_by: user!.id,
-            is_verified: true // Admin added
-        });
-
-        if (error) {
-            console.error(`Failed to insert ${book.title}:`, error);
+        try {
+            const result = await upsertCatalogCandidate({
+                source: 'google_books',
+                externalEditionId: book.google_books_id,
+                isbnRaw: book.isbn,
+                title: book.title,
+                subtitle: book.subtitle,
+                authors: book.authors,
+                publisher: book.publisher,
+                publishedDate: book.published_date,
+                pageCount: book.page_count,
+                pageCountIsEditionSpecific: Boolean(book.page_count),
+                language: book.language,
+                coverUrl: book.cover_url || book.cover_thumbnail,
+                coverThumbnail: book.cover_thumbnail,
+                coverResolutionScore: book.cover_url ? 800 : 250,
+                categories: book.categories,
+                description: book.description,
+                actorUserId: user!.id,
+            });
+            return result.matchedBy === 'created_new' ? 'inserted' : 'updated_cover';
+        } catch (error) {
+            console.error(`Failed to upsert ${book.title}:`, error);
             return 'error';
         }
-        return 'inserted';
     }
 
     try {

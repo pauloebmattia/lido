@@ -1,6 +1,7 @@
 // Utility functions for the app
 import { clsx, type ClassValue } from 'clsx';
 import { twMerge } from 'tailwind-merge';
+import { mapRawCategoryToCanonical, normalizeCatalogCategories } from '@/lib/catalog/categories';
 
 /**
  * Merge class names with Tailwind CSS support
@@ -97,12 +98,10 @@ const CATEGORY_TRANSLATIONS: Record<string, string> = {
  * Translate a category from English to Portuguese
  */
 export function translateCategory(category: string): string {
-    // Check direct translation
     if (CATEGORY_TRANSLATIONS[category]) {
         return CATEGORY_TRANSLATIONS[category];
     }
 
-    // Check case-insensitive
     const lowerCategory = category.toLowerCase();
     for (const [key, value] of Object.entries(CATEGORY_TRANSLATIONS)) {
         if (key.toLowerCase() === lowerCategory) {
@@ -110,7 +109,13 @@ export function translateCategory(category: string): string {
         }
     }
 
-    // Try partial match (for subcategories like "Fiction / Science Fiction")
+    const mapped = mapRawCategoryToCanonical(category);
+    if (mapped.length > 0) {
+        // Retorna o gênero mais específico (ex: 'Fantasia' em vez de 'Ficção')
+        const specific = mapped.find((c) => c !== 'Ficção');
+        return specific || mapped[0];
+    }
+
     const parts = category.split('/').map(p => p.trim());
     if (parts.length > 1) {
         const lastPart = parts[parts.length - 1];
@@ -119,7 +124,6 @@ export function translateCategory(category: string): string {
         }
     }
 
-    // Return original if no translation found
     return category;
 }
 
@@ -127,7 +131,7 @@ export function translateCategory(category: string): string {
  * Translate an array of categories
  */
 export function translateCategories(categories: string[]): string[] {
-    return categories.map(translateCategory);
+    return normalizeCatalogCategories(categories);
 }
 
 /**

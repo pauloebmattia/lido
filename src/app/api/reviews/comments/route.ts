@@ -74,7 +74,7 @@ export async function POST(request: Request) {
         // Create notification for review author
         const { data: review } = await supabase
             .from('reviews')
-            .select('user_id, book:books(id, title)')
+            .select('user_id, book:editions(id, title)')
             .eq('id', review_id)
             .single();
 

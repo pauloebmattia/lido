@@ -1,5 +1,6 @@
-import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
+import { searchOpenLibraryCandidates } from '@/lib/openlibrary';
+import { upsertCatalogCandidate } from '@/lib/catalog/upsert';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -69,11 +70,6 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: 'Service Role Key não configurada' }, { status: 401 });
     }
 
-    const supabase = createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        serviceRoleKey
-    );
-
     const results: any[] = [];
     const errors: string[] = [];
     const skipped: string[] = [];
@@ -82,67 +78,29 @@ export async function GET(request: Request) {
 
     for (const query of batch) {
         try {
-            // Open Library API search
-            const url = `${OPEN_LIBRARY_API}?q=${encodeURIComponent(query)}&language=por&limit=10`;
+            const candidates = await searchOpenLibraryCandidates(`${query} language:por`, 8);
 
-            const response = await fetch(url);
-            const data = await response.json();
-
-            if (!data.docs || data.docs.length === 0) {
+            if (candidates.length === 0) {
                 skipped.push(`Nenhum resultado: ${query}`);
                 continue;
             }
 
-            // Process up to 5 books per query
-            for (const doc of data.docs.slice(0, 5)) {
-                // Skip if no cover
-                if (!doc.cover_i) {
-                    skipped.push(`Sem capa: ${doc.title}`);
+            for (const candidate of candidates.slice(0, 5)) {
+                if (!candidate.coverUrl) {
+                    skipped.push(`Sem capa: ${candidate.title}`);
                     continue;
                 }
 
-                // Get or create ISBN
-                const isbn = doc.isbn?.[0] || `OPENLIBRARY-${doc.key.replace('/works/', '')}`;
-
-                // Build cover URLs
-                const coverUrl = `${OPEN_LIBRARY_COVERS}/id/${doc.cover_i}-L.jpg`;
-                const thumbnailUrl = `${OPEN_LIBRARY_COVERS}/id/${doc.cover_i}-M.jpg`;
-
                 try {
-                    const { data: inserted, error } = await supabase
-                        .from('books')
-                        .upsert({
-                            google_books_id: doc.key || `ol-${doc.cover_i}`,
-                            isbn: isbn,
-                            title: doc.title,
-                            subtitle: doc.subtitle || null,
-                            authors: doc.author_name || ['Autor Desconhecido'],
-                            publisher: doc.publisher?.[0] || null,
-                            published_date: normalizeDate(doc.first_publish_year?.toString()),
-                            description: doc.first_sentence?.[0] || `Obra de ${doc.author_name?.[0] || 'autor desconhecido'}`,
-                            page_count: doc.number_of_pages_median || null,
-                            language: 'pt',
-                            cover_url: coverUrl,
-                            cover_thumbnail: thumbnailUrl,
-                            categories: doc.subject?.slice(0, 3) || ['Literatura'],
-                            avg_rating: 0,
-                            ratings_count: 0,
-                            is_verified: true,
-                        }, { onConflict: 'isbn' })
-                        .select('id, title');
-
-                    if (error) {
-                        errors.push(`DB Error: ${error.message}`);
-                    } else if (inserted && inserted.length > 0) {
-                        results.push({ id: inserted[0].id, title: inserted[0].title });
-                    }
+                    const upserted = await upsertCatalogCandidate(candidate);
+                    results.push({ id: upserted.editionId, title: upserted.edition.title });
                 } catch (e: any) {
                     errors.push(`Exception: ${e.message}`);
                 }
             }
 
-            // Delay between queries to be respectful to API
-            await new Promise(resolve => setTimeout(resolve, 500));
+            // Respeita limite Open Library (User-Agent => <= 3 req/s)
+            await new Promise(resolve => setTimeout(resolve, 450));
 
         } catch (e: any) {
             errors.push(`Fetch error (${query}): ${e.message}`);

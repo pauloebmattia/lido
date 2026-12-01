@@ -1,7 +1,7 @@
 // =============================================================================
 // Supabase Database Types
-// Auto-generated types for the Lido database schema
 // =============================================================================
+import type { CatalogConfidence, CatalogSource, EditionRecord, WorkRecord } from '@/lib/catalog/types';
 
 export type ReadingStatus = 'want_to_read' | 'reading' | 'read' | 'dnf';
 
@@ -31,9 +31,20 @@ export interface Profile {
     role?: 'user' | 'admin';
 }
 
+export type Work = WorkRecord;
+export type Edition = EditionRecord;
+
+/**
+ * DTO de exibição para cards, estante e página de livro:
+ * combina campos da Edição (`id`, `page_count`, `isbn_13`, `cover_url`, `publisher`)
+ * com métricas agregadas da Obra (`work_id`, `readers_count`, `avg_rating`, `ratings_count`, `reviews_count`).
+ */
 export interface Book {
-    id: string;
+    id: string; // edition.id
+    work_id?: string;
     isbn: string | null;
+    isbn_13?: string | null;
+    isbn_10?: string | null;
     google_books_id: string | null;
     title: string;
     subtitle: string | null;
@@ -49,10 +60,17 @@ export interface Book {
     avg_rating: number;
     ratings_count: number;
     reviews_count: number;
+    readers_count?: number;
+    currently_reading_count?: number;
+    want_to_read_count?: number;
+    confidence?: CatalogConfidence;
+    verified_by?: CatalogSource[];
+    is_indie?: boolean;
     added_by: string | null;
     is_verified: boolean;
     created_at: string;
     updated_at: string;
+    work?: WorkRecord;
 }
 
 export interface Vibe {
@@ -68,7 +86,8 @@ export interface Vibe {
 export interface Review {
     id: string;
     user_id: string;
-    book_id: string;
+    book_id: string; // edition.id lida pelo usuário
+    work_id?: string | null;
     rating: number;
     content: string | null;
     contains_spoilers: boolean;
@@ -87,7 +106,8 @@ export interface Review {
 export interface UserBook {
     id: string;
     user_id: string;
-    book_id: string;
+    book_id: string; // edition.id
+    work_id?: string | null;
     status: ReadingStatus;
     current_page: number;
     progress_percent: number;
@@ -116,7 +136,7 @@ export interface ActivityFeedItem {
 
 export interface EarlyAccessBook {
     id: string;
-    book_id: string;
+    book_id: string; // edition.id
     author_id: string;
     file_path: string;
     file_type: 'pdf' | 'epub';
@@ -142,11 +162,10 @@ export interface Notification {
     data: {
         link?: string;
         message?: string;
-        [key: string]: any;
+        [key: string]: unknown;
     };
     read: boolean;
     created_at: string;
-    // Joined
     actor?: Profile;
 }
 
@@ -166,6 +185,5 @@ export interface UserBadge {
     user_id: string;
     badge_id: string;
     awarded_at: string;
-    // Joined
     badge?: Badge;
 }

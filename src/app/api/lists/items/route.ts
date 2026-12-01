@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/service';
 import { NextResponse } from 'next/server';
 
 // POST - Add a book to a list
@@ -16,6 +17,13 @@ export async function POST(request: Request) {
     if (!list_id || !book_id) {
         return NextResponse.json({ error: 'list_id and book_id are required' }, { status: 400 });
     }
+
+    const service = createServiceClient();
+    const { data: resolvedId } = await service.rpc('resolve_catalog_alias', {
+        p_entity_type: 'edition',
+        p_id: book_id,
+    });
+    const canonicalBookId = (resolvedId as string) || book_id;
 
     // Verify user owns the list
     const { data: list } = await supabase
@@ -44,7 +52,7 @@ export async function POST(request: Request) {
         .from('list_items')
         .insert({
             list_id,
-            book_id,
+            book_id: canonicalBookId,
             note,
             position,
         })

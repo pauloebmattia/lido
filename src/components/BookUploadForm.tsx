@@ -63,24 +63,7 @@ export function BookUploadForm() {
                 coverUrl = publicUrl.publicUrl;
             }
 
-            // 2. Insert into Books table
-            const { data: book, error: bookError } = await supabase
-                .from('books')
-                .insert({
-                    title,
-                    description,
-                    cover_url: coverUrl,
-                    authors: [user.user_metadata.name || 'Autor Independente'],
-                    added_by: user.id,
-                    language: 'pt',
-                    is_verified: false // Needs manual verification/approval
-                })
-                .select()
-                .single();
-
-            if (bookError) throw bookError;
-
-            // 3. Upload Book File
+            // 2. Upload Book File
             const filePath = `${user.id}/${Date.now()}-${bookFile.name}`;
             const { error: fileError } = await supabase.storage
                 .from('book-files')
@@ -88,19 +71,24 @@ export function BookUploadForm() {
 
             if (fileError) throw fileError;
 
-            // 4. Insert into Early Access table
-            const { error: eaError } = await supabase
-                .from('early_access_books')
-                .insert({
-                    book_id: book.id,
-                    author_id: user.id,
+            // 3. Registrar publicação indie via API canônica (Work + Edition + Early Access)
+            const indieRes = await fetch('/api/books/indie', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    title,
+                    description,
+                    cover_url: coverUrl,
                     file_path: filePath,
                     file_type: bookFile.type === 'application/pdf' ? 'pdf' : 'epub',
                     file_size_bytes: bookFile.size,
-                    xp_bonus: 50
-                });
+                }),
+            });
 
-            if (eaError) throw eaError;
+            if (!indieRes.ok) {
+                const errJson = await indieRes.json().catch(() => ({}));
+                throw new Error(errJson.error || 'Erro ao publicar livro');
+            }
 
             // 5. Get Profile Username for redirect
             const { data: profile } = await supabase

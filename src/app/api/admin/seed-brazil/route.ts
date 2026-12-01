@@ -1,5 +1,6 @@
-import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
+import { toGoogleBookCandidate } from '@/lib/google-books';
+import { upsertCatalogCandidate } from '@/lib/catalog/upsert';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -207,11 +208,6 @@ export async function GET(request: Request) {
         return NextResponse.json({ error: 'Service Role Key não configurada' }, { status: 401 });
     }
 
-    const supabase = createClient(
-        process.env.NEXT_PUBLIC_SUPABASE_URL!,
-        serviceRoleKey
-    );
-
     const results: any[] = [];
     const errors: string[] = [];
     const skipped: string[] = [];
@@ -239,39 +235,10 @@ export async function GET(request: Request) {
                 continue;
             }
 
-            const isbn = bookData.industryIdentifiers?.find((id: any) => id.type === 'ISBN_13')?.identifier ||
-                bookData.industryIdentifiers?.find((id: any) => id.type === 'ISBN_10')?.identifier ||
-                `GBOOKS-${data.items[0].id}`;
-
-            const coverUrl = getCoverUrl(bookData.imageLinks, data.items[0].id);
-
-            const { data: inserted, error } = await supabase
-                .from('books')
-                .upsert({
-                    google_books_id: data.items[0].id,
-                    isbn: isbn,
-                    title: bookData.title,
-                    subtitle: bookData.subtitle || null,
-                    authors: bookData.authors || ['Autor Desconhecido'],
-                    publisher: bookData.publisher || null,
-                    published_date: normalizeDate(bookData.publishedDate),
-                    description: bookData.description || 'Descrição não disponível.',
-                    page_count: bookData.pageCount || null,
-                    language: bookData.language || 'pt',
-                    cover_url: coverUrl,
-                    cover_thumbnail: bookData.imageLinks?.smallThumbnail?.replace('http:', 'https:') || coverUrl,
-                    categories: bookData.categories || ['Literatura'],
-                    avg_rating: bookData.averageRating || 0,
-                    ratings_count: bookData.ratingsCount || 0,
-                    is_verified: true,
-                }, { onConflict: 'isbn' })
-                .select('id, title');
-
-            if (error) {
-                errors.push(`DB Error: ${error.message}`);
-            } else if (inserted && inserted.length > 0) {
-                results.push({ id: inserted[0].id, title: inserted[0].title });
-            }
+            const candidate = toGoogleBookCandidate(data.items[0]);
+            if (!candidate.categories?.length) candidate.categories = ['Literatura'];
+            const upserted = await upsertCatalogCandidate(candidate);
+            results.push({ id: upserted.editionId, title: upserted.edition.title });
 
             // Small delay
             await new Promise(resolve => setTimeout(resolve, 100));

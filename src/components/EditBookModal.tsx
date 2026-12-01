@@ -3,7 +3,6 @@
 import { useState } from 'react';
 import { X, Loader2, Save } from 'lucide-react';
 import type { Book } from '@/lib/supabase/types';
-import { createClient } from '@/lib/supabase/client';
 
 interface EditBookModalProps {
     book: Book;
@@ -29,8 +28,6 @@ export function EditBookModal({ book, isOpen, onClose, onUpdate }: EditBookModal
         e.preventDefault();
         setIsLoading(true);
 
-        const supabase = createClient();
-
         const updates = {
             title,
             authors: authors.split(',').map(a => a.trim()).filter(Boolean),
@@ -40,19 +37,21 @@ export function EditBookModal({ book, isOpen, onClose, onUpdate }: EditBookModal
             published_date: publishedDate,
             cover_url: coverUrl,
             cover_thumbnail: coverUrl,
-            updated_at: new Date().toISOString()
         };
 
-        const { error } = await supabase
-            .from('books')
-            .update(updates)
-            .eq('id', book.id);
+        const res = await fetch(`/api/books/${book.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(updates),
+        });
 
-        if (!error) {
-            onUpdate({ ...book, ...updates, authors: updates.authors });
+        if (res.ok) {
+            const data = await res.json();
+            onUpdate(data.book || { ...book, ...updates });
             onClose();
         } else {
-            alert('Erro ao atualizar livro: ' + error.message);
+            const err = await res.json().catch(() => ({}));
+            alert('Erro ao atualizar livro: ' + (err.error || 'Erro desconhecido'));
         }
         setIsLoading(false);
     };

@@ -243,7 +243,7 @@ export function ActivityFeed({ className = '' }: ActivityFeedProps) {
                             display_name,
                             avatar_url
                         ),
-                        book:books (
+                        book:editions (
                             id,
                             title,
                             authors,

@@ -137,12 +137,9 @@ export default function ListDetailPage() {
     };
 
     const handleAddBook = async (book: any) => {
-        let bookId = book.google_books_id; // In search results, this holds either UUID or Google ID
+        let bookId: string | null = book.local_edition_id || null;
 
-        // If it's not a UUID (it's a Google ID), we need to add to DB first
-        const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(bookId);
-
-        if (!isUuid) {
+        if (!bookId) {
             const addedBook = await addBookToDatabase(book);
             if (!addedBook) {
                 alert('Erro ao adicionar livro ao banco de dados.');

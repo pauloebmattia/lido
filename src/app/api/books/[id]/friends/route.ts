@@ -1,9 +1,10 @@
 import { createClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/service';
 import { NextResponse } from 'next/server';
 
-// GET - Get friends' activity on a specific book
+// GET - Get friends' activity on a Work (across all editions of that Work)
 export async function GET(
-    request: Request,
+    _request: Request,
     { params }: { params: Promise<{ id: string }> }
 ) {
     const { id: bookId } = await params;
@@ -11,51 +12,59 @@ export async function GET(
     const { data: { user } } = await supabase.auth.getUser();
 
     if (!user) {
-        return NextResponse.json({ friends: [] });
+        return NextResponse.json({ friends: [], reviews: [] });
     }
 
-    // Get list of people the user follows
     const { data: following } = await supabase
         .from('follows')
         .select('following_id')
         .eq('follower_id', user.id);
 
     if (!following || following.length === 0) {
-        return NextResponse.json({ friends: [] });
+        return NextResponse.json({ friends: [], reviews: [] });
     }
 
-    const followingIds = following.map(f => f.following_id);
+    const followingIds = following.map((f) => f.following_id);
 
-    // Get user_books entries for this book from followed users
-    const { data: friendsActivity } = await supabase
-        .from('user_books')
-        .select(`
-            status,
-            user:profiles!user_id (
-                id,
-                username,
-                display_name,
-                avatar_url
-            )
-        `)
-        .eq('book_id', bookId)
-        .in('user_id', followingIds);
+    const service = createServiceClient();
+    const { data: ed } = await service
+        .from('editions')
+        .select('work_id')
+        .eq('id', bookId)
+        .maybeSingle();
 
-    // Get reviews from followed users
-    const { data: friendsReviews } = await supabase
-        .from('reviews')
-        .select(`
-            rating,
-            content,
-            user:profiles!user_id (
-                id,
-                username,
-                display_name,
-                avatar_url
-            )
-        `)
-        .eq('book_id', bookId)
-        .in('user_id', followingIds);
+    const filterCol = ed?.work_id ? 'work_id' : 'book_id';
+    const filterVal = ed?.work_id || bookId;
+
+    const [{ data: friendsActivity }, { data: friendsReviews }] = await Promise.all([
+        supabase
+            .from('user_books')
+            .select(`
+                status,
+                user:profiles!user_id (
+                    id,
+                    username,
+                    display_name,
+                    avatar_url
+                )
+            `)
+            .eq(filterCol, filterVal)
+            .in('user_id', followingIds),
+        supabase
+            .from('reviews')
+            .select(`
+                rating,
+                content,
+                user:profiles!user_id (
+                    id,
+                    username,
+                    display_name,
+                    avatar_url
+                )
+            `)
+            .eq(filterCol, filterVal)
+            .in('user_id', followingIds),
+    ]);
 
     return NextResponse.json({
         friends: friendsActivity || [],

@@ -1,20 +1,35 @@
 import { createClient } from '@/lib/supabase/server';
+import { createServiceClient } from '@/lib/supabase/service';
 import { NextResponse } from 'next/server';
 
-// GET - Fetch reviews for a book
+// GET - Fetch reviews (por Work agregada ou por Edição específica)
 export async function GET(request: Request) {
     const supabase = await createClient();
     const { searchParams } = new URL(request.url);
     const bookId = searchParams.get('book_id');
+    const workIdParam = searchParams.get('work_id');
 
-    if (!bookId) {
-        return NextResponse.json({ error: 'book_id is required' }, { status: 400 });
+    if (!bookId && !workIdParam) {
+        return NextResponse.json({ error: 'book_id or work_id is required' }, { status: 400 });
     }
 
-    const { data, error } = await supabase
+    let workId = workIdParam;
+    if (!workId && bookId) {
+        const service = createServiceClient();
+        const { data: ed } = await service
+            .from('editions')
+            .select('work_id')
+            .eq('id', bookId)
+            .maybeSingle();
+        workId = ed?.work_id || null;
+    }
+
+    let query = supabase
         .from('reviews')
         .select(`
             id,
+            book_id,
+            work_id,
             rating,
             content,
             contains_spoilers,
@@ -28,8 +43,15 @@ export async function GET(request: Request) {
                 avatar_url
             )
         `)
-        .eq('book_id', bookId)
         .order('created_at', { ascending: false });
+
+    if (workId) {
+        query = query.eq('work_id', workId);
+    } else if (bookId) {
+        query = query.eq('book_id', bookId);
+    }
+
+    const { data, error } = await query;
 
     if (error) {
         return NextResponse.json({ error: error.message }, { status: 500 });
@@ -38,7 +60,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ reviews: data });
 }
 
-// POST - Create a review
+// POST - Create or update a review (1 review por usuário por Obra, registrando a Edição lida)
 export async function POST(request: Request) {
     const supabase = await createClient();
     const { data: { user } } = await supabase.auth.getUser();
@@ -58,19 +80,36 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: 'Rating must be between 1 and 5' }, { status: 400 });
     }
 
-    // Check if user already reviewed this book
+    const service = createServiceClient();
+    const { data: resolvedId } = await service.rpc('resolve_catalog_alias', {
+        p_entity_type: 'edition',
+        p_id: book_id,
+    });
+    const canonicalEditionId = (resolvedId as string) || book_id;
+
+    const { data: editionRow } = await service
+        .from('editions')
+        .select('id, work_id')
+        .eq('id', canonicalEditionId)
+        .single();
+
+    if (!editionRow) {
+        return NextResponse.json({ error: 'Edição não encontrada no catálogo' }, { status: 404 });
+    }
+
+    // Checa se usuário já avaliou qualquer edição desta mesma Obra
     const { data: existing } = await supabase
         .from('reviews')
         .select('id')
         .eq('user_id', user.id)
-        .eq('book_id', book_id)
-        .single();
+        .eq('work_id', editionRow.work_id)
+        .maybeSingle();
 
     if (existing) {
-        // Update existing review
         const { data, error } = await supabase
             .from('reviews')
             .update({
+                book_id: canonicalEditionId,
                 rating,
                 content: content || null,
                 contains_spoilers: contains_spoilers || false,
@@ -84,23 +123,24 @@ export async function POST(request: Request) {
             return NextResponse.json({ error: error.message }, { status: 500 });
         }
 
-        // Update vibes
-        if (vibes && vibes.length > 0) {
+        if (Array.isArray(vibes)) {
             await supabase.from('review_vibes').delete().eq('review_id', existing.id);
-            await supabase.from('review_vibes').insert(
-                vibes.map((vibe_id: number) => ({ review_id: existing.id, vibe_id }))
-            );
+            if (vibes.length > 0) {
+                await supabase.from('review_vibes').insert(
+                    vibes.map((vibe_id: number) => ({ review_id: existing.id, vibe_id }))
+                );
+            }
         }
 
         return NextResponse.json({ success: true, data, updated: true });
     }
 
-    // Create new review
     const { data, error } = await supabase
         .from('reviews')
         .insert({
             user_id: user.id,
-            book_id,
+            book_id: canonicalEditionId,
+            work_id: editionRow.work_id,
             rating,
             content: content || null,
             contains_spoilers: contains_spoilers || false,
@@ -112,43 +152,43 @@ export async function POST(request: Request) {
         return NextResponse.json({ error: error.message }, { status: 500 });
     }
 
-    // Add vibes
     if (vibes && vibes.length > 0) {
         await supabase.from('review_vibes').insert(
             vibes.map((vibe_id: number) => ({ review_id: data.id, vibe_id }))
         );
     }
 
-    // Also mark book as "read" in user_books if not already
-    await supabase.from('user_books').upsert({
-        user_id: user.id,
-        book_id,
-        status: 'read',
-        finished_at: new Date().toISOString(),
-    }, { onConflict: 'user_id,book_id' });
+    // Marca edição como lida na estante
+    await supabase.from('user_books').upsert(
+        {
+            user_id: user.id,
+            book_id: canonicalEditionId,
+            work_id: editionRow.work_id,
+            status: 'read',
+            finished_at: new Date().toISOString(),
+        },
+        { onConflict: 'user_id,book_id' }
+    );
 
-    // Award XP for the review
+    // XP (indie bonus via early_access_books)
     try {
-        // Check if book is an indie/published book (bonus XP)
         const { data: indieBook } = await supabase
-            .from('published_books')
+            .from('early_access_books')
             .select('id')
-            .eq('book_id', book_id)
-            .single();
+            .eq('book_id', canonicalEditionId)
+            .maybeSingle();
 
         const isIndie = !!indieBook;
-        const xpAmount = isIndie ? 25 : 10; // 25 XP for indie, 10 XP for regular
+        const xpAmount = isIndie ? 25 : 10;
         const eventType = isIndie ? 'indie_review' : 'review';
 
-        // Call the add_xp RPC function
         await supabase.rpc('add_xp', {
             p_user_id: user.id,
             p_event_type: eventType,
             p_xp: xpAmount,
-            p_book_id: book_id
+            p_book_id: canonicalEditionId,
         });
     } catch (xpError) {
-        // XP award failure should not fail the review creation
         console.error('Failed to award XP:', xpError);
     }
 
@@ -175,7 +215,7 @@ export async function DELETE(request: Request) {
         .from('reviews')
         .delete()
         .eq('id', reviewId)
-        .eq('user_id', user.id); // Ensure user owns the review
+        .eq('user_id', user.id);
 
     if (error) {
         return NextResponse.json({ error: error.message }, { status: 500 });
